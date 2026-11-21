@@ -1,0 +1,9 @@
+build/
+*.p12
+*.jks
+*.keystore
+*.apk
+*.zip
+local.properties
+.env
+.idea/
