@@ -1,13 +1,166 @@
 package com.mohammed.video;
-import android.app.*;import android.graphics.Color;import android.graphics.Typeface;import android.graphics.drawable.GradientDrawable;import android.view.*;import android.widget.*;
+
+import android.app.*;
+import android.content.Context;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.view.*;
+import android.widget.*;
+
 final class Ui {
- static final int BG=0xff101415,CARD=0xff1c2325,TEXT=0xffedf3f0,MUTED=0xff9eafaa,MINT=0xffa6e3c8;
- static int dp(android.content.Context c,float n){return (int)(n*c.getResources().getDisplayMetrics().density+.5f);}
- static GradientDrawable shape(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(radius);return g;}
- static TextView text(Activity a,String s,int size,int color){TextView v=new TextView(a);v.setText(s);v.setTextSize(size);v.setTextColor(color);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
- static TextView button(Activity a,String s,Runnable r){TextView v=text(a,s,14,MINT);v.setGravity(Gravity.CENTER);v.setPadding(dp(a,14),dp(a,10),dp(a,14),dp(a,10));v.setMinHeight(dp(a,48));v.setBackground(shape(CARD,dp(a,18)));v.setOnClickListener(w->r.run());return v;}
- static LinearLayout column(Activity a){LinearLayout v=new LinearLayout(a);v.setOrientation(1);return v;}
- static LinearLayout row(Activity a){LinearLayout v=new LinearLayout(a);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
- static void bold(TextView t){t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));}
- static String time(long ms){long s=Math.max(0,ms/1000);return s>=3600?String.format(java.util.Locale.US,"%d:%02d:%02d",s/3600,s/60%60,s%60):String.format(java.util.Locale.US,"%d:%02d",s/60,s%60);}
+  static final int BG = 0xff101719,
+      CARD = 0xff1b282a,
+      TEXT = 0xffeef5f2,
+      MUTED = 0xff9eb3ad,
+      MINT = 0xffa6e3c8;
+
+  static int dp(Context c, float n) {
+    return (int) (n * c.getResources().getDisplayMetrics().density + .5f);
+  }
+
+  static GradientDrawable shape(int color, int radius) {
+    GradientDrawable g = new GradientDrawable();
+    g.setColor(color);
+    g.setCornerRadius(radius);
+    return g;
+  }
+
+  static TextView text(Activity a, String s, int size, int color) {
+    TextView v = new TextView(a);
+    v.setText(s);
+    v.setTextSize(size);
+    v.setTextColor(color);
+    v.setGravity(Gravity.CENTER_VERTICAL);
+    return v;
+  }
+
+  static TextView button(Activity a, String label, Runnable action) {
+    TextView v;
+    if (label.equals("▶")) {
+      v =
+          new TextView(a) {
+            final Paint p = new Paint(3);
+
+            protected void onDraw(Canvas canvas) {
+              float cx = getWidth() / 2f, cy = getHeight() / 2f, r = dp(a, 22);
+              p.setColor(MINT);
+              canvas.drawCircle(cx, cy, r, p);
+              p.setColor(BG);
+              if (getText().toString().equals("Ⅱ")) {
+                canvas.drawRoundRect(
+                    cx - r * .3f, cy - r * .4f, cx - r * .08f, cy + r * .4f, 2, 2, p);
+                canvas.drawRoundRect(
+                    cx + r * .08f, cy - r * .4f, cx + r * .3f, cy + r * .4f, 2, 2, p);
+              } else {
+                Path path = new Path();
+                path.moveTo(cx - r * .22f, cy - r * .43f);
+                path.lineTo(cx + r * .43f, cy);
+                path.lineTo(cx - r * .22f, cy + r * .43f);
+                path.close();
+                canvas.drawPath(path, p);
+              }
+            }
+          };
+      v.setText(label);
+      v.setContentDescription("تشغيل أو إيقاف");
+    } else {
+      String normalized = label.equals("↻") ? "" : label.replace(" ↻", "");
+      v = text(a, normalized, 14, MINT);
+      if (label.equals("↻")
+          || label.startsWith("تدوير")
+          || label.equals("رجوع")
+          || label.startsWith("حرق")) {
+        Glyph icon =
+            new Glyph(label.equals("رجوع") ? "back" : label.startsWith("حرق") ? "cc" : "rotate");
+        icon.setBounds(0, 0, dp(a, 20), dp(a, 20));
+        v.setCompoundDrawablesRelative(icon, null, null, null);
+        v.setCompoundDrawablePadding(dp(a, 7));
+        if (label.equals("↻")) v.setContentDescription("تحديث الفيديوهات");
+      }
+    }
+    v.setGravity(Gravity.CENTER);
+    v.setPadding(dp(a, 14), dp(a, 9), dp(a, 14), dp(a, 9));
+    v.setMinHeight(dp(a, 48));
+    v.setBackground(shape(CARD, dp(a, 18)));
+    v.setOnClickListener(w -> action.run());
+    v.setOnTouchListener(
+        (view, event) -> {
+          if (event.getAction() == MotionEvent.ACTION_DOWN)
+            view.animate().scaleX(.96f).scaleY(.96f).setDuration(90).start();
+          else if (event.getAction() == MotionEvent.ACTION_UP
+              || event.getAction() == MotionEvent.ACTION_CANCEL)
+            view.animate().scaleX(1).scaleY(1).setDuration(160).start();
+          return false;
+        });
+    return v;
+  }
+
+  static class Glyph extends Drawable {
+    final String type;
+    final Paint paint = new Paint(3);
+
+    Glyph(String t) {
+      type = t;
+    }
+
+    public void draw(Canvas c) {
+      c.save();
+      c.translate(getBounds().left, getBounds().top);
+      c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
+      paint.setColor(MINT);
+      paint.setStyle(Paint.Style.STROKE);
+      paint.setStrokeWidth(1.8f);
+      paint.setStrokeCap(Paint.Cap.ROUND);
+      paint.setStrokeJoin(Paint.Join.ROUND);
+      if (type.equals("back")) {
+        c.drawLine(19, 12, 5, 12, paint);
+        c.drawLine(5, 12, 11, 6, paint);
+        c.drawLine(5, 12, 11, 18, paint);
+      } else if (type.equals("cc")) {
+        c.drawRoundRect(2, 5, 22, 19, 4, 4, paint);
+        c.drawArc(5, 9, 11, 15, 55, 250, false, paint);
+        c.drawArc(13, 9, 19, 15, 55, 250, false, paint);
+      } else {
+        c.drawArc(4, 4, 20, 20, -30, 290, false, paint);
+        c.drawLine(20, 4, 20, 10, paint);
+        c.drawLine(14, 10, 20, 10, paint);
+      }
+      c.restore();
+    }
+
+    public void setAlpha(int a) {
+      paint.setAlpha(a);
+    }
+
+    public void setColorFilter(ColorFilter f) {
+      paint.setColorFilter(f);
+    }
+
+    public int getOpacity() {
+      return PixelFormat.TRANSLUCENT;
+    }
+  }
+
+  static LinearLayout column(Activity a) {
+    LinearLayout v = new LinearLayout(a);
+    v.setOrientation(LinearLayout.VERTICAL);
+    return v;
+  }
+
+  static LinearLayout row(Activity a) {
+    LinearLayout v = new LinearLayout(a);
+    v.setGravity(Gravity.CENTER_VERTICAL);
+    return v;
+  }
+
+  static void bold(TextView t) {
+    t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+  }
+
+  static String time(long ms) {
+    long s = Math.max(0, ms / 1000);
+    return s >= 3600
+        ? String.format(java.util.Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+        : String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60);
+  }
 }

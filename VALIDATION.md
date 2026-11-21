@@ -1,9 +1,15 @@
-# Validation — 2026-11-21
-- Built Java source against Android API 35 with JDK 17.
-- D8 produced DEX for min API 29 with no external app dependencies.
-- APK resources linked successfully with aapt2.
-- zipalign completed and apksigner verify passed (APK Signature Scheme v3).
-- ZIP integrity check passed.
-- Manifest checked: only legacy video storage permission (max API 32), READ_MEDIA_VIDEO, and READ_MEDIA_VISUAL_USER_SELECTED; no INTERNET permission.
-- No Android device execution result is claimed. Attempted an Android 15 x86_64 emulator; hardware acceleration was unavailable and software boot did not finish during the test window.
-- Physical Samsung testing remains required for launch, media permissions, thumbnail display, playback, seek, speed, rotation, and playback resume. Device codec support determines playable formats.
+# Validation — 1.1.0 — 2026-11-21
+
+## Completed
+- Gradle `:app:assembleRelease :app:testDebugUnitTest :app:lintDebug` passed using JDK 17 / API 35 / Media3 1.6.1.
+- 10 unit tests passed: SRT cue boundaries, millisecond precision, positive timing offset, Arabic text, BOM/CRLF, overlapping and unsorted cues, out-of-range subtitles, invalid timestamps, missing audio, truncated output, and incorrect orientation.
+- Android lint passed with no errors. Remaining warnings include Arabic-only string localization, synchronous durable state commits, touch accessibility suggestions, and unused legacy launcher resource.
+- APK signature verified; application ID unchanged, versionCode increased from 1 to 2.
+- Signing certificate SHA-256 matches 1.0.0: `ce87f004ac22852f77be3264ec826c59e27ac06d096be666a0def08d5896b07a`.
+- No INTERNET permission. ACCESS_NETWORK_STATE is introduced by a media dependency; it does not permit network transfer.
+
+## Runtime protections implemented
+The export service never deletes the source. It exports to a private temporary file, checks completion and decoded output frames, compares duration/aspect ratio/audio presence, writes a pending MediaStore item, checks its byte size, reopens and validates it, and publishes it only after validation. Interrupted copies are removed on failure/cancellation. The activity revalidates the published output before requesting original deletion. Android 11+ owns the deletion consent prompt.
+
+## Limits of validation
+No successful physical-device or emulator export was executed in this environment. Actual Samsung export speed, hardware codec selection, HDR conversion, preview/export visual matching, foreground lifecycle, and deletion-consent behavior require on-device validation. The automated checks establish compilation and tested parser/metadata policy behavior, not end-to-end video correctness or performance. Start with a short disposable clip and keep the delete-original option off for the first comparison.

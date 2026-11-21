@@ -7,3 +7,6 @@ build/
 local.properties
 .env
 .idea/
+.gradle/
+**/build/
+!downloads/*.apk

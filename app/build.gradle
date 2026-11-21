@@ -1,0 +1,21 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'com.mohammed.video'
+ compileSdk 35
+ defaultConfig { applicationId 'com.mohammed.video'; minSdk 29; targetSdk 35; versionCode 2; versionName '1.1.0' }
+ signingConfigs {
+  personal {
+   storeFile file('../private-signing.p12')
+   storePassword 'mohammed-local'
+   keyAlias 'mohammed'
+   keyPassword 'mohammed-local'
+  }
+ }
+ buildTypes { release { minifyEnabled false; signingConfig signingConfigs.personal } }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+ implementation 'androidx.media3:media3-transformer:1.6.1'
+ implementation 'androidx.media3:media3-effect:1.6.1'
+ testImplementation 'junit:junit:4.13.2'
+}
