@@ -13,3 +13,10 @@ The export service never deletes the source. It exports to a private temporary f
 
 ## Limits of validation
 No successful physical-device or emulator export was executed in this environment. Actual Samsung export speed, hardware codec selection, HDR conversion, preview/export visual matching, foreground lifecycle, and deletion-consent behavior require on-device validation. The automated checks establish compilation and tested parser/metadata policy behavior, not end-to-end video correctness or performance. Start with a short disposable clip and keep the delete-original option off for the first comparison.
+
+## 1.2.0 — Playback screen
+The player gives the video the full viewport and composites the controls over it. Unit tests cover fit and crop sizing for portrait and landscape media and ensure seeking remains within the video duration.
+
+On-device verification remains pending. Check that the controls fade after three seconds, that TalkBack keeps them visible, and that rotating the screen keeps the playback position. Verify that the SRT export opens from the options menu.
+
+Release build, Android lint and all 14 unit tests passed. APK signing certificate matches the previous release.
