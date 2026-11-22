@@ -20,3 +20,10 @@ The player gives the video the full viewport and composites the controls over it
 On-device verification remains pending. Check that the controls fade after three seconds, that TalkBack keeps them visible, and that rotating the screen keeps the playback position. Verify that the SRT export opens from the options menu.
 
 Release build, Android lint and all 14 unit tests passed. APK signing certificate matches the previous release.
+
+## 1.3.0 — 2026-11-22
+- GitHub Actions: `testDebugUnitTest`, `lintDebug` and `assembleRelease` passed (BUILD SUCCESSFUL). The old workflow failed at `setup-android` since 1.1.0; it now uses the runner's preinstalled SDK.
+- APK signed with the new stable key in `signing/`; certificate SHA-256 `AC:2D:7F:A1:F1:85:9A:71:34:04:4F:10:2C:2C:87:6F:3C:2E:A6:5E:96:B0:39:6C:7D:6C:0E:6F:BE:AD:77:66`. Not upgrade-compatible with 1.0–1.2 (original key lost).
+- Playback moved from VideoView/MediaPlayer to Media3 ExoPlayer. Uncaught exceptions are saved and shown on next launch.
+- Burn: caption strip overlay instead of a full-frame bitmap; Presentation pass only when downscaling; output re-check is metadata + byte size (decoded frame check stays on the temp file, using sync frames).
+- Not run on a device here. The original playback crash was not reproduced; if it recurs, the in-app crash report gives the stack trace.
