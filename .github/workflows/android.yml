@@ -4,7 +4,7 @@ on:
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,12 +17,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build, test and lint
         run: chmod +x gradlew && ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MohammedVideo-apk
-          path: app/build/outputs/apk/release/app-release.apk
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: reports
-          path: app/build/reports/
+      - name: Publish APK as a release (artifact storage is full)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -o "versionName '[^']*'" app/build.gradle | cut -d"'" -f2)
+          TAG="apk-${GITHUB_REF_NAME//\//-}"
+          cp app/build/outputs/apk/release/app-release.apk "MohammedVideo-$VERSION.apk"
+          gh release delete "$TAG" -y --cleanup-tag || true
+          gh release create "$TAG" "MohammedVideo-$VERSION.apk" --prerelease --target "$GITHUB_SHA" --title "MohammedVideo $VERSION ($GITHUB_REF_NAME)" --notes "Built from $GITHUB_SHA"
