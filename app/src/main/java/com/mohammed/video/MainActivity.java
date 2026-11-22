@@ -72,6 +72,31 @@ public class MainActivity extends Activity {
     setContentView(build());
     getContentResolver()
         .registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer);
+    showLastCrash();
+  }
+
+  void showLastCrash() {
+    java.io.File file = App.crashFile(this);
+    if (!file.exists()) return;
+    String report;
+    try {
+      report = new String(java.nio.file.Files.readAllBytes(file.toPath()));
+    } catch (Exception e) {
+      report = "";
+    }
+    file.delete();
+    if (report.isEmpty()) return;
+    String text = report.length() > 4000 ? report.substring(0, 4000) : report;
+    new AlertDialog.Builder(this)
+        .setTitle("التطبيق توقف آخر مرة")
+        .setMessage("انسخ التقرير وأرسله عشان نصلح السبب.\n\n" + text)
+        .setPositiveButton(
+            "نسخ التقرير",
+            (d, w) ->
+                ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(ClipData.newPlainText("crash", text)))
+        .setNegativeButton("إغلاق", null)
+        .show();
   }
 
   View build() {
@@ -79,7 +104,7 @@ public class MainActivity extends Activity {
     root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
     root.setBackgroundColor(Ui.BG);
     root.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), 0);
-    TextView brand = Ui.text(this, "مكتبتك الشخصية", 13, Ui.MINT);
+    TextView brand = Ui.text(this, "مكتبتك الشخصية", 13, Ui.ACCENT);
     root.addView(brand);
     LinearLayout heading = Ui.row(this);
     TextView title = Ui.text(this, "فيديوهاتك", 34, Ui.TEXT);
@@ -157,7 +182,7 @@ public class MainActivity extends Activity {
     LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 58));
     rp.setMargins(0, Ui.dp(this, 12), 0, 0);
     root.addView(resumeCard, rp);
-    permission = Ui.text(this, "", 13, Ui.MINT);
+    permission = Ui.text(this, "", 13, Ui.ACCENT);
     permission.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
     permission.setOnClickListener(v -> requestAccess());
     root.addView(permission);
@@ -410,7 +435,7 @@ public class MainActivity extends Activity {
         frame.addView(h.image, new FrameLayout.LayoutParams(-1, -1));
         h.duration = Ui.text(MainActivity.this, "", 11, Color.WHITE);
         h.duration.setPadding(10, 4, 10, 4);
-        h.duration.setBackground(Ui.shape(0xc0101415, 10));
+        h.duration.setBackground(Ui.shape(0xc0000000, 10));
         FrameLayout.LayoutParams dp =
             new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.RIGHT);
         dp.setMargins(8, 8, 8, 8);

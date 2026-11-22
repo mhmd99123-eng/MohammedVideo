@@ -10,10 +10,7 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.media.AudioAttributes;
 import android.media.AudioManager;
-import android.media.MediaPlayer;
-import android.media.PlaybackParams;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -24,6 +21,7 @@ import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowInsets;
@@ -34,15 +32,22 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.Toast;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.ExoPlayer;
 
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public class PlayerActivity extends Activity {
   private static final int AUTO_HIDE_MS = 3000;
   private static final int SKIP_MS = 10000;
   private final java.util.ArrayList<PlayerButton> buttons = new java.util.ArrayList<>();
   private final Handler handler = new Handler(Looper.getMainLooper());
-  private VideoViewWithLayout video;
-  private MediaPlayer player;
+  private SurfaceView video;
+  private ExoPlayer player;
   private FrameLayout root, viewport, chrome;
   private LinearLayout top, bottom, transport;
   private PlayerButton play, unlock;
@@ -94,48 +99,78 @@ public class PlayerActivity extends Activity {
     configureWindow();
     buildScreen();
     setVolumeControlStream(AudioManager.STREAM_MUSIC);
-    video.setAudioAttributes(
+    player = new ExoPlayer.Builder(this).build();
+    player.setAudioAttributes(
         new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-            .build());
-    video.setOnPreparedListener(
-        mp -> {
-          player = mp;
-          prepared = true;
-          videoWidth = mp.getVideoWidth();
-          videoHeight = mp.getVideoHeight();
-          layoutVideo();
-          seek.setMax(Math.max(0, video.getDuration()));
-          seek.setEnabled(video.getDuration() > 0);
-          if (position > 0 && position < video.getDuration()) video.seekTo(position);
-          if (wantsPlay && foreground) startPlayback();
-          updateControls();
-          scheduleHide();
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build(),
+        true);
+    player.setHandleAudioBecomingNoisy(true);
+    player.setVideoSurfaceView(video);
+    player.addListener(
+        new Player.Listener() {
+          @Override
+          public void onVideoSizeChanged(VideoSize size) {
+            if (size.width <= 0 || size.height <= 0) return;
+            videoWidth = Math.round(size.width * size.pixelWidthHeightRatio);
+            videoHeight = size.height;
+            layoutVideo();
+          }
+
+          @Override
+          public void onPlaybackStateChanged(int state) {
+            if (state == Player.STATE_READY && !prepared) {
+              prepared = true;
+              int duration = duration();
+              seek.setMax(duration);
+              seek.setEnabled(duration > 0);
+              if (wantsPlay && foreground) startPlayback();
+              updateControls();
+              scheduleHide();
+            } else if (state == Player.STATE_ENDED) {
+              ended = true;
+              wantsPlay = false;
+              position = 0;
+              player.setPlayWhenReady(false);
+              getSharedPreferences("playback", MODE_PRIVATE).edit().remove(uri.toString()).apply();
+              getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              updateControls();
+              setControlsVisible(true);
+            }
+          }
+
+          @Override
+          public void onIsPlayingChanged(boolean playing) {
+            updateControls();
+          }
+
+          @Override
+          public void onPlayerError(PlaybackException error) {
+            prepared = false;
+            wantsPlay = false;
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (isFinishing() || isDestroyed()) return;
+            showDialog(
+                new AlertDialog.Builder(PlayerActivity.this)
+                    .setTitle("تعذّر تشغيل الفيديو")
+                    .setMessage("تحقّق من توفر الملف ودعم ترميزه على جهازك.\n" + error.getErrorCodeName())
+                    .setPositiveButton("رجوع", (d, w) -> finish()));
+          }
         });
-    video.setOnCompletionListener(
-        mp -> {
-          ended = true;
-          wantsPlay = false;
-          position = 0;
-          getSharedPreferences("playback", MODE_PRIVATE).edit().remove(uri.toString()).apply();
-          getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-          updateControls();
-          setControlsVisible(true);
-        });
-    video.setOnErrorListener(
-        (mp, what, extra) -> {
-          prepared = false;
-          wantsPlay = false;
-          getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-          showDialog(
-              new AlertDialog.Builder(this)
-                  .setTitle("تعذّر تشغيل الفيديو")
-                  .setMessage("تحقّق من توفر الملف ودعم ترميزه على جهازك.")
-                  .setPositiveButton("رجوع", (d, w) -> finish()));
-          return true;
-        });
-    video.setVideoURI(uri);
+    player.setMediaItem(MediaItem.fromUri(uri), Math.max(0, position));
+    player.setPlaybackSpeed(speed);
+    player.prepare();
+  }
+
+  private int duration() {
+    if (player == null) return 0;
+    long d = player.getDuration();
+    return d == C.TIME_UNSET || d <= 0 ? 0 : (int) Math.min(Integer.MAX_VALUE, d);
+  }
+
+  private int current() {
+    return player == null ? 0 : (int) Math.max(0, Math.min(Integer.MAX_VALUE, player.getCurrentPosition()));
   }
 
   private void configureWindow() {
@@ -180,7 +215,7 @@ public class PlayerActivity extends Activity {
     viewport = new FrameLayout(this);
     viewport.setClipChildren(true);
     root.addView(viewport, frame(-1, -1, Gravity.CENTER));
-    video = new VideoViewWithLayout(this);
+    video = new SurfaceView(this);
     video.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     viewport.addView(video, frame(-1, -1, Gravity.CENTER));
     viewport.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutVideo());
@@ -223,14 +258,14 @@ public class PlayerActivity extends Activity {
     bottom.setBackground(scrim(false));
     elapsed = timestamp();
     total = timestamp();
-    total.setTextColor(0xffc7dbd6);
+    total.setTextColor(0xffb8c4d6);
     bottom.addView(elapsed, row(-2, -2));
     seek = new SeekBar(this);
     seek.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
     seek.setContentDescription("موضع التشغيل");
-    seek.setProgressTintList(ColorStateList.valueOf(Ui.MINT));
+    seek.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
     seek.setProgressBackgroundTintList(ColorStateList.valueOf(0x88ffffff));
-    seek.setThumbTintList(ColorStateList.valueOf(Ui.MINT));
+    seek.setThumbTintList(ColorStateList.valueOf(Ui.ACCENT));
     seek.setEnabled(false);
     seek.setOnSeekBarChangeListener(
         new SeekBar.OnSeekBarChangeListener() {
@@ -270,7 +305,7 @@ public class PlayerActivity extends Activity {
     feedback = Ui.text(this, "", 14, Color.WHITE);
     feedback.setGravity(Gravity.CENTER);
     feedback.setPadding(dp(16), dp(11), dp(16), dp(11));
-    feedback.setBackground(Ui.shape(0xcc142120, dp(20)));
+    feedback.setBackground(Ui.shape(0xd90d1420, dp(20)));
     feedback.setVisibility(View.GONE);
     FrameLayout.LayoutParams feedbackBounds =
         frame(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP);
@@ -542,7 +577,7 @@ public class PlayerActivity extends Activity {
   private void openBurn() {
     savePosition();
     wantsPlay = false;
-    video.pause();
+    if (player != null) player.setPlayWhenReady(false);
     startActivity(new Intent(this, BurnActivity.class).setData(uri).putExtra("name", name));
   }
 
@@ -556,30 +591,26 @@ public class PlayerActivity extends Activity {
   }
 
   private boolean isPlaying() {
-    return prepared && video.isPlaying();
+    return prepared && player != null && player.isPlaying();
   }
 
   private void startPlayback() {
-    video.start();
+    if (player == null) return;
+    player.setPlayWhenReady(true);
     applySpeed();
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   }
 
   private void applySpeed() {
     if (player == null) return;
-    try {
-      player.setPlaybackParams(new PlaybackParams().setSpeed(speed));
-    } catch (RuntimeException unsupported) {
-      speed = 1;
-      Toast.makeText(this, "تعذّر تغيير السرعة لهذا المقطع", Toast.LENGTH_SHORT).show();
-    }
+    player.setPlaybackSpeed(speed);
   }
 
   private void togglePlayback() {
     if (!prepared) return;
     if (isPlaying()) {
       wantsPlay = false;
-      video.pause();
+      if (player != null) player.setPlayWhenReady(false);
       savePosition();
       getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     } else {
@@ -593,28 +624,29 @@ public class PlayerActivity extends Activity {
 
   private void seekBy(int delta) {
     if (!prepared) return;
-    seekTo((long) video.getCurrentPosition() + delta);
+    seekTo((long) current() + delta);
     showFeedback(delta < 0 ? "رجوع ١٠ ثوانٍ" : "تقديم ١٠ ثوانٍ");
   }
 
   private void seekTo(long target) {
-    if (!prepared || video.getDuration() <= 0) return;
+    if (!prepared || duration() <= 0) return;
     ended = false;
-    position = PlayerLayout.clampPosition(target, video.getDuration());
-    video.seekTo(position);
+    position = PlayerLayout.clampPosition(target, duration());
+    player.seekTo(position);
     seek.setProgress(position);
     elapsed.setText(Ui.time(position));
   }
 
   private void updateControls() {
     if (!prepared) return;
-    boolean playing = video.isPlaying();
+    boolean playing = player != null && player.getPlayWhenReady() && !ended;
     play.setIcon(playing ? "pause" : "play", playing ? "إيقاف مؤقت" : "تشغيل");
     if (!dragging) {
-      int current = video.getCurrentPosition();
+      int current = current();
+      if (seek.getMax() != duration()) seek.setMax(duration());
       seek.setProgress(current);
       elapsed.setText(Ui.time(current));
-      total.setText(Ui.time(video.getDuration()));
+      total.setText(Ui.time(duration()));
     }
   }
 
@@ -677,7 +709,7 @@ public class PlayerActivity extends Activity {
           mode = Mode.NONE;
           x = event.getX();
           y = event.getY();
-          initialPosition = prepared ? video.getCurrentPosition() : 0;
+          initialPosition = prepared ? current() : 0;
           volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
           brightness = getWindow().getAttributes().screenBrightness;
           if (brightness < 0) {
@@ -704,7 +736,7 @@ public class PlayerActivity extends Activity {
             cancel.recycle();
           }
           if (mode == Mode.SEEK) {
-            int duration = video.getDuration();
+            int duration = duration();
             scrubPosition =
                 PlayerLayout.clampPosition(
                     (long) initialPosition + Math.round(dx / view.getWidth() * Math.min(duration, 120000)),
@@ -768,7 +800,7 @@ public class PlayerActivity extends Activity {
 
   private void savePosition() {
     if (!prepared || ended) return;
-    position = video.getCurrentPosition();
+    position = current();
     lastSavedAt = android.os.SystemClock.uptimeMillis();
     getSharedPreferences("playback", MODE_PRIVATE)
         .edit()
@@ -799,7 +831,7 @@ public class PlayerActivity extends Activity {
     handler.removeCallbacks(hideControls);
     if (prepared) {
       savePosition();
-      video.pause();
+      if (player != null) player.setPlayWhenReady(false);
     }
     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     super.onPause();
@@ -825,19 +857,10 @@ public class PlayerActivity extends Activity {
   @Override
   protected void onDestroy() {
     handler.removeCallbacksAndMessages(null);
-    if (video != null) video.stopPlayback();
+    if (player != null) {
+      player.release();
+      player = null;
+    }
     super.onDestroy();
-  }
-
-  // The frame layout computes the exact aspect-ratio bounds for both fit and crop.
-  private static final class VideoViewWithLayout extends android.widget.VideoView {
-    VideoViewWithLayout(Activity context) {
-      super(context);
-    }
-
-    @Override
-    protected void onMeasure(int widthSpec, int heightSpec) {
-      setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
-    }
   }
 }

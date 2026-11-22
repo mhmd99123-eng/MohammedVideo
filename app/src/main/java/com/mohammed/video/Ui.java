@@ -8,11 +8,12 @@ import android.view.*;
 import android.widget.*;
 
 final class Ui {
-  static final int BG = 0xff101719,
-      CARD = 0xff1b282a,
-      TEXT = 0xffeef5f2,
-      MUTED = 0xff9eb3ad,
-      MINT = 0xffa6e3c8;
+  static final int BG = 0xff000000,
+      CARD = 0xff15171c,
+      TEXT = 0xfff3f6fb,
+      MUTED = 0xff8b94a3,
+      ACCENT = 0xff3d8bff,
+      ACCENT_SOFT = 0xff9cc3ff;
 
   static int dp(Context c, float n) {
     return (int) (n * c.getResources().getDisplayMetrics().density + .5f);
@@ -43,7 +44,7 @@ final class Ui {
 
             protected void onDraw(Canvas canvas) {
               float cx = getWidth() / 2f, cy = getHeight() / 2f, r = dp(a, 22);
-              p.setColor(MINT);
+              p.setColor(ACCENT);
               canvas.drawCircle(cx, cy, r, p);
               p.setColor(BG);
               if (getText().toString().equals("Ⅱ")) {
@@ -65,7 +66,7 @@ final class Ui {
       v.setContentDescription("تشغيل أو إيقاف");
     } else {
       String normalized = label.equals("↻") ? "" : label.replace(" ↻", "");
-      v = text(a, normalized, 14, MINT);
+      v = text(a, normalized, 14, ACCENT);
       if (label.equals("↻")
           || label.startsWith("تدوير")
           || label.equals("رجوع")
@@ -107,7 +108,7 @@ final class Ui {
       c.save();
       c.translate(getBounds().left, getBounds().top);
       c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
-      paint.setColor(MINT);
+      paint.setColor(ACCENT);
       paint.setStyle(Paint.Style.STROKE);
       paint.setStrokeWidth(1.8f);
       paint.setStrokeCap(Paint.Cap.ROUND);

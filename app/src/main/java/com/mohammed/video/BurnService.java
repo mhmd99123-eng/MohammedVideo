@@ -33,6 +33,7 @@ public final class BurnService extends Service {
   private boolean busy = false;
   private volatile String stage = "";
   private volatile int progress = 0;
+  private long startedAt;
 
   public static android.content.SharedPreferences state(Context c) {
     return c.getSharedPreferences("burn_result", 0);
@@ -152,7 +153,7 @@ public final class BurnService extends Service {
             intent.getBooleanExtra("background", true),
             intent.getBooleanExtra("top", false),
             intent.getLongExtra("offset", 0));
-    boolean fast = intent.getBooleanExtra("fast", true);
+    int quality = intent.getIntExtra("quality", 1);
     update("جارٍ فحص الفيديو والترجمة…", -1);
     worker.execute(
         () -> {
@@ -165,8 +166,9 @@ public final class BurnService extends Service {
             original = MediaInfo.read(this, source, false);
             if (!track.intersects(original.duration, style.offsetMs))
               throw new Exception("توقيت الترجمة خارج مدة الفيديو. راجع الإزاحة.");
-            int cap = fast ? 1920 : 3840;
+            int cap = quality == 0 ? 1280 : quality == 1 ? 1920 : 3840;
             double scale = Math.min(1, cap / (double) Math.max(original.width, original.height));
+            boolean resize = scale < 1;
             int w = Math.max(2, ((int) (original.width * scale) / 2) * 2),
                 h = Math.max(2, ((int) (original.height * scale) / 2) * 2);
             long estimate = Math.max(32_000_000L, original.duration * 16_000L / 8);
@@ -186,7 +188,7 @@ public final class BurnService extends Service {
                                 (int)
                                     Math.min(
                                         35_000_000L,
-                                        Math.max(2_000_000L, (long) w * h * (fast ? 4 : 7))))
+                                        Math.max(2_000_000L, (long) w * h * (quality == 2 ? 7 : 4))))
                             .build();
                     transformer =
                         new Transformer.Builder(this)
@@ -222,14 +224,17 @@ public final class BurnService extends Service {
                                   }
                                 })
                             .build();
-                    Effects effects =
-                        new Effects(
-                            Collections.emptyList(),
-                            Arrays.asList(
-                                Presentation.createForWidthAndHeight(
-                                    w, h, Presentation.LAYOUT_SCALE_TO_FIT),
-                                new OverlayEffect(
-                                    Collections.singletonList(new SubtitleOverlay(track, style)))));
+                    // Skip the resize pass entirely when the source already fits: one less GPU
+                    // pass per frame.
+                    List<Effect> video = new ArrayList<>();
+                    if (resize)
+                      video.add(
+                          Presentation.createForWidthAndHeight(
+                              w, h, Presentation.LAYOUT_SCALE_TO_FIT));
+                    video.add(
+                        new OverlayEffect(
+                            Collections.singletonList(new SubtitleOverlay(track, style))));
+                    Effects effects = new Effects(Collections.emptyList(), video);
                     EditedMediaItem edited =
                         new EditedMediaItem.Builder(MediaItem.fromUri(source))
                             .setEffects(effects)
@@ -241,6 +246,7 @@ public final class BurnService extends Service {
                         new Composition.Builder(sequence)
                             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
                             .build();
+                    startedAt = android.os.SystemClock.elapsedRealtime();
                     transformer.start(composition, temp.getAbsolutePath());
                     update("جارٍ حرق الترجمة…", 0);
                     main.post(poll);
@@ -261,10 +267,19 @@ public final class BurnService extends Service {
           if (!busy || transformer == null || cancelled.get()) return;
           ProgressHolder h = new ProgressHolder();
           if (transformer.getProgress(h) == Transformer.PROGRESS_STATE_AVAILABLE && progress < 95)
-            update("جارٍ حرق الترجمة… " + h.progress + "٪", Math.min(94, h.progress * 94 / 100));
+            update(
+                "جارٍ حرق الترجمة… " + h.progress + "٪" + remaining(h.progress),
+                Math.min(94, h.progress * 94 / 100));
           main.postDelayed(this, 600);
         }
       };
+
+  private String remaining(int percent) {
+    if (percent < 3 || startedAt == 0) return "";
+    long elapsed = android.os.SystemClock.elapsedRealtime() - startedAt;
+    long left = elapsed * (100 - percent) / percent / 1000;
+    return left < 60 ? " · باقي " + Math.max(1, left) + " ث" : " · باقي " + (left / 60 + 1) + " د";
+  }
 
   private void publish() {
     Uri output = null;
@@ -309,7 +324,7 @@ public final class BurnService extends Service {
         if (fd == null || fd.getStatSize() != temp.length())
           throw new IOException("لم يكتمل حفظ الفيديو؛ الأصل محفوظ");
       }
-      MediaInfo.verify(original, MediaInfo.read(this, output, true));
+      MediaInfo.verify(original, MediaInfo.read(this, output, false));
       if (cancelled.get()) throw new CancellationException();
       ContentValues ready = new ContentValues();
       ready.put(MediaStore.Video.Media.IS_PENDING, 0);

@@ -67,7 +67,10 @@ public final class BurnActivity extends Activity {
                   caption.invalidate();
                 });
           } catch (Exception e) {
-            handler.post(() -> status.setText("تعذّر فتح الفيديو: " + e.getMessage()));
+            handler.post(
+                () -> {
+                  if (!destroyed) status.setText("تعذّر فتح الفيديو: " + e.getMessage());
+                });
           }
         });
     video.setOnPreparedListener(
@@ -89,7 +92,7 @@ public final class BurnActivity extends Activity {
       top.setChecked(b.getBoolean("top", false));
       remove.setChecked(b.getBoolean("remove", true));
       color.setSelection(b.getInt("color", 0));
-      quality.setSelection(b.getInt("quality", 0));
+      quality.setSelection(b.getInt("quality", 1));
       offset.setText(b.getString("offset", "0"));
     }
   }
@@ -154,7 +157,7 @@ public final class BurnActivity extends Activity {
           public void onStopTrackingTouch(SeekBar s) {}
         });
     root.addView(font);
-    color = spinner(root, "لون النص", new String[] {"أبيض", "أصفر هادئ", "نعناعي"});
+    color = spinner(root, "لون النص", new String[] {"أبيض", "أصفر هادئ", "أزرق فاتح"});
     background = new CheckBox(this);
     background.setText("خلفية داكنة خلف الترجمة");
     background.setTextColor(Ui.TEXT);
@@ -186,7 +189,12 @@ public final class BurnActivity extends Activity {
 
           public void afterTextChanged(Editable e) {}
         });
-    quality = spinner(root, "التصدير", new String[] {"سريع · حتى 1080p", "جودة أعلى · حتى 4K"});
+    quality =
+        spinner(
+            root,
+            "التصدير",
+            new String[] {"سريع جدًا · حتى 720p", "سريع · حتى 1080p", "جودة أعلى · حتى 4K"});
+    quality.setSelection(1);
     remove = new CheckBox(this);
     remove.setText("حذف الفيديو الأصلي بعد نجاح الحرق");
     remove.setTextColor(Ui.TEXT);
@@ -204,10 +212,13 @@ public final class BurnActivity extends Activity {
     progress.setMax(100);
     progress.setVisibility(View.GONE);
     root.addView(progress);
-    status = Ui.text(this, "", 13, Ui.MINT);
+    status = Ui.text(this, "", 13, Ui.ACCENT);
     status.setPadding(0, 12, 0, 12);
     root.addView(status);
     start = Ui.button(this, "حرق وحفظ الفيديو", () -> startExport());
+    start.setBackground(Ui.shape(Ui.ACCENT, Ui.dp(this, 18)));
+    start.setTextColor(Color.WHITE);
+    Ui.bold(start);
     root.addView(start);
     root.addView(
         Ui.button(
@@ -257,7 +268,7 @@ public final class BurnActivity extends Activity {
     int c = color.getSelectedItemPosition();
     return new SubtitleStyle(
         (font.getProgress() + 30) / 1000f,
-        c == 1 ? 0xfff4dfa0 : c == 2 ? Ui.MINT : Color.WHITE,
+        c == 1 ? 0xfff4dfa0 : c == 2 ? Ui.ACCENT_SOFT : Color.WHITE,
         background.isChecked(),
         top.isChecked(),
         ms);
@@ -386,7 +397,7 @@ public final class BurnActivity extends Activity {
               .putExtra("top", s.top)
               .putExtra("offset", s.offsetMs)
               .putExtra("delete", remove.isChecked())
-              .putExtra("fast", quality.getSelectedItemPosition() == 0);
+              .putExtra("quality", quality.getSelectedItemPosition());
       handled = "";
       startForegroundService(i);
       status.setText("جارٍ بدء التصدير…");
@@ -443,7 +454,7 @@ public final class BurnActivity extends Activity {
         () -> {
           try {
             MediaInfo before = MediaInfo.read(this, source, false);
-            MediaInfo after = MediaInfo.read(this, Uri.parse(output), true);
+            MediaInfo after = MediaInfo.read(this, Uri.parse(output), false);
             MediaInfo.verify(before, after);
             handler.post(
                 () -> {
@@ -481,7 +492,7 @@ public final class BurnActivity extends Activity {
   private final Runnable tick =
       new Runnable() {
         public void run() {
-          if (!foreground) return;
+          if (!foreground || caption == null) return;
           caption.invalidate();
           BurnService service = BurnService.active;
           boolean busy = service != null;
@@ -506,7 +517,7 @@ public final class BurnActivity extends Activity {
 
     protected void onDraw(Canvas canvas) {
       super.onDraw(canvas);
-      if (info == null || track == null) return;
+      if (info == null || track == null || info.width <= 0 || info.height <= 0) return;
       float scale = Math.min(getWidth() / (float) info.width, getHeight() / (float) info.height);
       float dx = (getWidth() - info.width * scale) / 2f,
           dy = (getHeight() - info.height * scale) / 2f;
@@ -541,7 +552,7 @@ public final class BurnActivity extends Activity {
   protected void onPause() {
     foreground = false;
     handler.removeCallbacks(tick);
-    video.pause();
+    if (video != null) video.pause();
     super.onPause();
   }
 
@@ -567,7 +578,7 @@ public final class BurnActivity extends Activity {
     destroyed = true;
     foreground = false;
     handler.removeCallbacksAndMessages(null);
-    video.stopPlayback();
+    if (video != null) video.stopPlayback();
     io.shutdown();
     super.onDestroy();
   }

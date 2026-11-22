@@ -10,3 +10,5 @@ local.properties
 .gradle/
 **/build/
 !downloads/*.apk
+
+!signing/mohammed-video.p12

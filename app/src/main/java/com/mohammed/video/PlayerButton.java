@@ -56,15 +56,15 @@ final class PlayerButton extends View {
     canvas.scale(unit, unit);
     paint.setStyle(Paint.Style.FILL);
     paint.setColor(
-        highlight ? 0xcc304742 : highContrast ? 0xe80b1312 : main ? 0x91203430 : 0x50141e1d);
+        highlight ? 0xcc1d3a66 : highContrast ? 0xe8000000 : main ? 0x99101c30 : 0x55000000);
     canvas.drawCircle(0, 0, main ? 22 : 19, paint);
     if (main || highlight) {
       paint.setStyle(Paint.Style.STROKE);
       paint.setStrokeWidth(highlight ? 1.5f : 1f);
-      paint.setColor(highlight ? Ui.MINT : 0xaaa6e3c8);
+      paint.setColor(highlight ? Ui.ACCENT : 0xaa3d8bff);
       canvas.drawCircle(0, 0, main ? 21.5f : 18.5f, paint);
     }
-    paint.setColor(main ? Ui.MINT : Color.WHITE);
+    paint.setColor(Color.WHITE);
     paint.setStrokeCap(Paint.Cap.ROUND);
     paint.setStrokeJoin(Paint.Join.ROUND);
     paint.setStrokeWidth(1.8f);

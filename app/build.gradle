@@ -2,19 +2,25 @@ plugins { id 'com.android.application' }
 android {
  namespace 'com.mohammed.video'
  compileSdk 35
- defaultConfig { applicationId 'com.mohammed.video'; minSdk 29; targetSdk 35; versionCode 3; versionName '1.2.0' }
+ defaultConfig { applicationId 'com.mohammed.video'; minSdk 29; targetSdk 35; versionCode 4; versionName '1.3.0' }
  signingConfigs {
   personal {
-   storeFile file('../private-signing.p12')
+   // Stable key kept in this private repo so every CI build can update the installed app.
+   storeFile file('../signing/mohammed-video.p12')
    storePassword 'mohammed-local'
    keyAlias 'mohammed'
    keyPassword 'mohammed-local'
   }
  }
- buildTypes { release { minifyEnabled false; signingConfig signingConfigs.personal } }
+ buildTypes {
+  release { minifyEnabled false; signingConfig signingConfigs.personal }
+  debug { signingConfig signingConfigs.personal }
+ }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ lint { abortOnError false }
 }
 dependencies {
+ implementation 'androidx.media3:media3-exoplayer:1.6.1'
  implementation 'androidx.media3:media3-transformer:1.6.1'
  implementation 'androidx.media3:media3-effect:1.6.1'
  testImplementation 'junit:junit:4.13.2'

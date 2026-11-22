@@ -29,7 +29,7 @@ public final class MediaInfo {
         };
         for (long ms : times) {
           Bitmap b =
-              r.getScaledFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 160, 160);
+              r.getScaledFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 160, 160);
           if (b == null) throw new Exception("لم ينجح فحص صورة الفيديو الناتج");
           b.recycle();
         }
