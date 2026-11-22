@@ -96,8 +96,10 @@ public class PlayerActivity extends Activity {
       crop = saved.getBoolean("crop");
       locked = saved.getBoolean("locked");
     }
-    configureWindow();
+    // The window decor must exist before touching the insets controller (crashes on Android 17).
+    getWindow().getDecorView();
     buildScreen();
+    configureWindow();
     setVolumeControlStream(AudioManager.STREAM_MUSIC);
     player = new ExoPlayer.Builder(this).build();
     player.setAudioAttributes(
@@ -189,7 +191,7 @@ public class PlayerActivity extends Activity {
 
   private void enterFullscreen() {
     if (Build.VERSION.SDK_INT >= 30) {
-      WindowInsetsController controller = getWindow().getInsetsController();
+      WindowInsetsController controller = getWindow().getDecorView().getWindowInsetsController();
       if (controller != null) {
         controller.setSystemBarsBehavior(
             WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);

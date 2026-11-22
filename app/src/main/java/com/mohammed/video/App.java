@@ -11,6 +11,14 @@ public final class App extends Application {
     return new File(c.getFilesDir(), "last-crash.txt");
   }
 
+  private String version() {
+    try {
+      return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+    } catch (Exception e) {
+      return "?";
+    }
+  }
+
   @Override
   public void onCreate() {
     super.onCreate();
@@ -18,7 +26,7 @@ public final class App extends Application {
     Thread.setDefaultUncaughtExceptionHandler(
         (thread, error) -> {
           try (PrintWriter out = new PrintWriter(new FileWriter(crashFile(this)))) {
-            out.println("MohammedVideo 1.3.0 · Android " + android.os.Build.VERSION.RELEASE
+            out.println("MohammedVideo " + version() + " · Android " + android.os.Build.VERSION.RELEASE
                 + " · " + android.os.Build.MODEL);
             out.println("Thread: " + thread.getName());
             error.printStackTrace(out);

@@ -27,3 +27,6 @@ Release build, Android lint and all 14 unit tests passed. APK signing certificat
 - Playback moved from VideoView/MediaPlayer to Media3 ExoPlayer. Uncaught exceptions are saved and shown on next launch.
 - Burn: caption strip overlay instead of a full-frame bitmap; Presentation pass only when downscaling; output re-check is metadata + byte size (decoded frame check stays on the temp file, using sync frames).
 - Not run on a device here. The original playback crash was not reproduced; if it recurs, the in-app crash report gives the stack trace.
+
+## 1.3.1 — 2026-11-22
+- Fixed launch crash on Android 17 (SM-S918B): `PhoneWindow.getInsetsController()` NPE because it was called before the decor view existed. The decor is now created first and the controller is taken from the decor view.
