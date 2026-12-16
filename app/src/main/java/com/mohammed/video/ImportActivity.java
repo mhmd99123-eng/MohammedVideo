@@ -346,7 +346,9 @@ public class ImportActivity extends Activity {
     else if (unknown > 0)
       lines.add("باقي " + unknown + " في الاستديو ما قدرنا نحذفه. احذفه من هناك.");
     finished(
-        saved == 0 ? "ما انتقل شيء" : failed > 0 ? "انتقل جزء من الملفات" : "تم النقل",
+        saved == 0
+            ? "ما انتقل شيء"
+            : failed > 0 ? "انتقل جزء من الملفات" : deleted ? "تم النقل" : "انحفظت نسخة",
         String.join("\n\n", lines));
   }
 
