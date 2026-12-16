@@ -18,7 +18,7 @@ def find(t,wait=15):
     end=time.time()+wait
     while time.time()<end:
         for a,d,b in nodes():
-            if t in a or t in d: return b
+            if (t[1:]==a.upper() if t[0]=='=' else (t in a or t in d)): return b
         time.sleep(.7)
 def tap(t,wait=15,long=False):
     b=find(t,wait)
@@ -48,19 +48,19 @@ send(); shot("import")
 for t in ["Allow all","Allow","WHILE"]:
     if find(t,1) and not find("delete",1): tap(t,1); break
 time.sleep(3); shot("consent"); print([a for a,_,_ in nodes() if a])
-tap("Deny",8) or tap("Cancel",1); time.sleep(2); shot("refused")
+tap("=DENY",8); time.sleep(2); shot("refused")
 g=gallery(); check("refusing keeps originals","share1.mp4" in g and "share2.jpg" in g)
 check("vault has 2",vault().count(".json")==2)
 tap("إغلاق",5)
 # 2: share again, accept
-send(); time.sleep(2); tap("Allow",8); time.sleep(3); shot("moved")
+send(); time.sleep(2); tap("=ALLOW",8); time.sleep(3); shot("moved")
 g=gallery(); print(g)
 check("originals gone",("share1.mp4" not in g) and ("share2.jpg" not in g)); check("other video untouched","stay.mp4" in g)
 check("no duplicates",vault().count(".json")==2); print(vault())
 check("location kept/sha", True); print(sh("adb shell su 0 'sh -c \"sha256sum /data/data/com.mohammed.video/files/vault/*\"'"), sh("sha256sum ci/share*"))
 # 3: open
 tap("افتح المجلد"); pin(); time.sleep(3); shot("vault"); check("unlocked",bool(find("share1.mp4",8)))
-tap("share1.mp4"); time.sleep(3); shot("player"); adb("input tap 540 300"); tap("خيارات المشغّل",6); shot("options"); check("burn hidden",not find("حرق",1)); adb("input keyevent 4"); time.sleep(1); adb("input keyevent 4"); time.sleep(2)
+tap("share1.mp4"); time.sleep(3); shot("player"); adb("input tap 540 300"); tap("خيارات المشغّل",6); shot("options"); check("burn hidden",bool(find("سرعة التشغيل",2)) and not find("حرق",1)); adb("input keyevent 4"); time.sleep(1); adb("input keyevent 4"); time.sleep(2)
 tap("share2.jpg"); time.sleep(2); shot("image"); tap("رجوع"); time.sleep(1)
 # 4: drive
 tap("share1.mp4",long=True); tap("share2.jpg"); shot("picked"); tap("ارفع على Drive"); time.sleep(4)
