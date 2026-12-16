@@ -60,7 +60,12 @@ check("no duplicates",vault().count(".json")==2); print(vault())
 check("location kept/sha", True); print(sh("adb shell su 0 'sh -c \"sha256sum /data/data/com.mohammed.video/files/vault/*\"'"), sh("sha256sum ci/share*"))
 # 3: open
 tap("افتح المجلد"); pin(); time.sleep(3); shot("vault"); check("unlocked",bool(find("share1.mp4",8)))
-tap("share1.mp4"); time.sleep(3); (tap("Got it",1) if find("Got it",1) else None); shot("player"); adb("input tap 540 1900"); time.sleep(.4); tap("خيارات المشغّل",6); shot("options"); check("burn hidden",bool(find("سرعة التشغيل",2)) and not find("حرق",1)); adb("input keyevent 4"); time.sleep(1); adb("input keyevent 4"); time.sleep(2)
+tap("share1.mp4"); time.sleep(3); (tap("Got it",1) if find("Got it",1) else None); shot("player"); time.sleep(4)
+adb("input tap 540 1900; sleep 0.6; input tap 540 1200"); time.sleep(1); shot("paused")
+adb("input tap 985 200"); time.sleep(1.5); shot("options")
+check("burn hidden",bool(find("سرعة التشغيل",6)) and not find("حرق",1))
+adb("input keyevent 4"); time.sleep(1.5); adb("input keyevent 4"); time.sleep(2)
+if not find("share2.jpg",4): adb("input keyevent 4"); time.sleep(2); shot("extra-back")
 tap("share2.jpg"); time.sleep(2); shot("image"); tap("رجوع"); time.sleep(1)
 # 4: drive
 tap("share1.mp4",long=True); tap("share2.jpg"); shot("picked"); tap("ارفع على Drive"); time.sleep(4)
