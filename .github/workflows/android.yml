@@ -22,9 +22,11 @@ jobs:
           ffmpeg -v error -y -f lavfi -i smptebars=s=1280x720:r=30:d=5 -c:v libx264 -pix_fmt yuv420p ci/stay.mp4
           ffmpeg -v error -y -f lavfi -i testsrc=s=1600x1200:d=1 -frames:v 1 ci/share2.jpg
           exiftool -q -overwrite_original -GPSLatitude=24.7 -GPSLatitudeRef=N -GPSLongitude=46.7 -GPSLongitudeRef=E ci/share2.jpg
+          export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p $ANDROID_AVD_HOME
           echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;android-35;default;x86_64" -d pixel_6 >/dev/null
-          (emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 4096 > /tmp/emu.log 2>&1 &)
-          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 8
+          (emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 4096 -partition-size 4096 > /tmp/emu.log 2>&1 &)
+          sleep 25; pgrep -f qemu >/dev/null || { cat /tmp/emu.log; exit 1; }
+          timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 /tmp/emu.log; exit 1; }; sleep 8
           adb install -r app/build/outputs/apk/release/app-release.apk; adb install -r sender/build/outputs/apk/debug/sender-debug.apk
           python3 ci/drive.py || true
       - if: always()
