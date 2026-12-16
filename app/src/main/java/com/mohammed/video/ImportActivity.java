@@ -210,8 +210,12 @@ public class ImportActivity extends Activity {
     if (mediaStore(uri)) {
       try {
         return open(MediaStore.setRequireOriginal(uri));
-      } catch (SecurityException | UnsupportedOperationException e) {
-        redacted[0] = true;
+      } catch (Exception e) {
+        // Some senders' grants refuse this form; with the permission a plain read is also complete.
+        android.util.Log.w("Vault", "original refused: " + uri, e);
+        redacted[0] =
+            checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                != PackageManager.PERMISSION_GRANTED;
       }
     }
     return open(uri);
