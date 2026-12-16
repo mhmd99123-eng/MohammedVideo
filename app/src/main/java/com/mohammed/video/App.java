@@ -1,6 +1,8 @@
 package com.mohammed.video;
 
+import android.app.Activity;
 import android.app.Application;
+import android.os.Bundle;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.PrintWriter;
@@ -19,9 +21,41 @@ public final class App extends Application {
     }
   }
 
+  /** Closes the private folder as soon as none of our screens is visible. */
+  private static final class AutoLock implements ActivityLifecycleCallbacks {
+    private int visible;
+
+    @Override
+    public void onActivityStarted(Activity a) {
+      visible++;
+    }
+
+    @Override
+    public void onActivityStopped(Activity a) {
+      visible--;
+      if (visible <= 0 && !a.isChangingConfigurations()) Vault.unlocked = false;
+    }
+
+    @Override
+    public void onActivityCreated(Activity a, Bundle b) {}
+
+    @Override
+    public void onActivityResumed(Activity a) {}
+
+    @Override
+    public void onActivityPaused(Activity a) {}
+
+    @Override
+    public void onActivitySaveInstanceState(Activity a, Bundle b) {}
+
+    @Override
+    public void onActivityDestroyed(Activity a) {}
+  }
+
   @Override
   public void onCreate() {
     super.onCreate();
+    registerActivityLifecycleCallbacks(new AutoLock());
     Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
     Thread.setDefaultUncaughtExceptionHandler(
         (thread, error) -> {

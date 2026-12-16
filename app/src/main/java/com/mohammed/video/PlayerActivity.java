@@ -59,7 +59,7 @@ public class PlayerActivity extends Activity {
   private int position, videoWidth, videoHeight;
   private float speed = 1;
   private boolean prepared, foreground, ended, dragging, menuOpen, locked, crop, fingerDown;
-  private boolean wantsPlay = true, controlsVisible = true;
+  private boolean wantsPlay = true, controlsVisible = true, vault;
   private long lastSavedAt;
 
   private final Runnable hideControls = () -> setControlsVisible(false);
@@ -83,6 +83,14 @@ public class PlayerActivity extends Activity {
     if (uri == null) {
       finish();
       return;
+    }
+    vault = getIntent().getBooleanExtra("vault", false);
+    if (vault) {
+      if (!Vault.unlocked) {
+        finish();
+        return;
+      }
+      VaultActivity.hideFromRecents(this);
     }
     name = getIntent().getStringExtra("name");
     if (name == null || name.trim().isEmpty()) name = "الفيديو";
@@ -491,9 +499,10 @@ public class PlayerActivity extends Activity {
         new AlertDialog.Builder(this)
             .setTitle("خيارات المشغّل")
             .setItems(
-                items,
+                vault ? java.util.Arrays.copyOfRange(items, 1, items.length) : items,
                 (d, index) -> {
-                  switch (index) {
+                  // Burning reads and writes gallery files, so it is left out of the private folder.
+                  switch (vault ? index + 1 : index) {
                     case 0 -> openBurn();
                     case 1 -> showSpeed();
                     case 2 -> {
@@ -804,12 +813,17 @@ public class PlayerActivity extends Activity {
     if (!prepared || ended) return;
     position = current();
     lastSavedAt = android.os.SystemClock.uptimeMillis();
-    getSharedPreferences("playback", MODE_PRIVATE)
-        .edit()
-        .putString("lastUri", uri.toString())
-        .putString("lastName", name)
-        .putInt(uri.toString(), position)
-        .apply();
+    android.content.SharedPreferences.Editor edit =
+        getSharedPreferences("playback", MODE_PRIVATE).edit().putInt(uri.toString(), position);
+    // Private videos never appear in the home screen's "continue watching" card.
+    if (!vault) edit.putString("lastUri", uri.toString()).putString("lastName", name);
+    edit.apply();
+  }
+
+  @Override
+  protected void onStart() {
+    super.onStart();
+    if (vault && !Vault.unlocked) finish();
   }
 
   @Override

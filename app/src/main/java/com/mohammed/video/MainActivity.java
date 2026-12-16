@@ -160,8 +160,14 @@ public class MainActivity extends Activity {
                         })
                     .show());
     options.addView(sort);
-    TextView local = Ui.text(this, "  على جهازك فقط", 12, Ui.MUTED);
-    options.addView(local);
+    LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(-2, -2);
+    vp.setMarginStart(Ui.dp(this, 10));
+    options.addView(
+        Ui.button(
+            this,
+            "المجلد الآمن",
+            () -> startActivity(new Intent(this, VaultActivity.class))),
+        vp);
     root.addView(options);
     resumeCard =
         Ui.button(

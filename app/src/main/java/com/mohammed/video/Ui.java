@@ -142,6 +142,26 @@ final class Ui {
     }
   }
 
+  /** Adds the status bar, navigation bar and camera cutout to the view's own padding. */
+  static void insets(View v) {
+    int l = v.getPaddingLeft(), t = v.getPaddingTop(), r = v.getPaddingRight();
+    int b = v.getPaddingBottom();
+    v.setOnApplyWindowInsetsListener(
+        (view, w) -> {
+          if (android.os.Build.VERSION.SDK_INT >= 30) {
+            Insets i =
+                w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            view.setPadding(l + i.left, t + i.top, r + i.right, b + i.bottom);
+          } else
+            view.setPadding(
+                l + w.getSystemWindowInsetLeft(),
+                t + w.getSystemWindowInsetTop(),
+                r + w.getSystemWindowInsetRight(),
+                b + w.getSystemWindowInsetBottom());
+          return w;
+        });
+  }
+
   static LinearLayout column(Activity a) {
     LinearLayout v = new LinearLayout(a);
     v.setOrientation(LinearLayout.VERTICAL);
