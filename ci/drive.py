@@ -40,7 +40,7 @@ print(gallery())
 P="com.mohammed.video"
 for p in ["READ_MEDIA_VIDEO","READ_MEDIA_IMAGES"]: adb(f"pm grant com.google.android.apps.docs android.permission.{p}")
 for p in ["READ_MEDIA_VIDEO","READ_MEDIA_VISUAL_USER_SELECTED"]: adb(f"pm grant {P} android.permission.{p}")
-sh("adb logcat -c")
+print(adb(f"dumpsys package {P} | grep -A1 MEDIA_LOC")); sh("adb logcat -c"); sh("adb logcat -G 8M")
 adb(f"am start -n {P}/.MainActivity"); time.sleep(5); shot("main")
 def send(): adb("am start -n com.google.android.apps.docs/t.Send"); time.sleep(5)
 # 1: share, refuse deletion
@@ -48,7 +48,7 @@ send(); shot("import")
 for t in ["Allow all","Allow","WHILE"]:
     if find(t,1) and not find("delete",1): tap(t,1); break
 time.sleep(3); shot("consent"); print([a for a,_,_ in nodes() if a])
-tap("Deny",8) or tap("Don",2); time.sleep(2); shot("refused")
+tap("Deny",8) or tap("Cancel",1); time.sleep(2); shot("refused")
 g=gallery(); check("refusing keeps originals","share1.mp4" in g and "share2.jpg" in g)
 check("vault has 2",vault().count(".json")==2)
 tap("إغلاق",5)
@@ -81,4 +81,5 @@ if s: tap("share2.jpg")
 tap("رجّعه للاستديو"); shot("restore-ask"); tap("رجّعه"); time.sleep(4); g=gallery(); print(g); check("restored","share1.mp4" in g); check("gone from vault",vault().count(".json")==1)
 print(sh("adb shell sha256sum /sdcard/Movies/Mohammed/share1.mp4"))
 tap("share2.jpg",long=True); tap("حذف"); shot("delete-ask"); tap("احذف نهائي"); time.sleep(3); check("deleted",vault().strip()==""); shot("empty")
+print(sh("adb logcat -d -s Vault:* AndroidRuntime:E")[:5000])
 c=sh("adb logcat -d -b crash"); print("CRASH:",c[-6000:]); check("no crash",P not in c)
