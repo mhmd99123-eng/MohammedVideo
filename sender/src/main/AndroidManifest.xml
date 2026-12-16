@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+ <queries><package android:name="com.mohammed.video"/></queries>
+ <application android:label="FakeDrive">
+  <activity android:name=".Send" android:exported="true"/>
+  <activity android:name=".Receive" android:exported="true"><intent-filter><action android:name="android.intent.action.SEND"/><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter></activity>
+ </application>
+</manifest>

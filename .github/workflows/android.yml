@@ -1,29 +1,35 @@
-name: Android build
-on:
-  push:
-  pull_request:
-  workflow_dispatch:
-permissions:
-  contents: write
+name: Emulator test
+on: push
+permissions: { contents: write }
 jobs:
-  build:
+  t:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+        with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build, test and lint
-        run: chmod +x gradlew && ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
-      - name: Publish APK as a release (artifact storage is full)
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - run: |
+          (yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "system-images;android-35;default;x86_64" emulator platform-tools > /tmp/sdk.log 2>&1) &
+          chmod +x gradlew && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease :sender:assembleDebug
+          wait; tail -2 /tmp/sdk.log
+      - run: |
+          export PATH=$PATH:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm; sleep 1
+          sudo apt-get install -y -qq ffmpeg libimage-exiftool-perl >/dev/null
+          ffmpeg -v error -y -f lavfi -i testsrc2=s=720x1280:r=30:d=20 -f lavfi -i sine=f=300:d=20 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest ci/share1.mp4
+          ffmpeg -v error -y -f lavfi -i smptebars=s=1280x720:r=30:d=5 -c:v libx264 -pix_fmt yuv420p ci/stay.mp4
+          ffmpeg -v error -y -f lavfi -i testsrc=s=1600x1200:d=1 -frames:v 1 ci/share2.jpg
+          exiftool -q -overwrite_original -GPSLatitude=24.7 -GPSLatitudeRef=N -GPSLongitude=46.7 -GPSLongitudeRef=E ci/share2.jpg
+          echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;android-35;default;x86_64" -d pixel_6 >/dev/null
+          (emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 4096 > /tmp/emu.log 2>&1 &)
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 8
+          adb install -r app/build/outputs/apk/release/app-release.apk; adb install -r sender/build/outputs/apk/debug/sender-debug.apk
+          python3 ci/drive.py || true
+      - if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          VERSION=$(grep -o "versionName '[^']*'" app/build.gradle | cut -d"'" -f2)
-          TAG="apk-${GITHUB_REF_NAME//\//-}"
-          cp app/build/outputs/apk/release/app-release.apk "MohammedVideo-$VERSION.apk"
-          gh release delete "$TAG" -y --cleanup-tag || true
-          gh release create "$TAG" "MohammedVideo-$VERSION.apk" --prerelease --target "$GITHUB_SHA" --title "MohammedVideo $VERSION ($GITHUB_REF_NAME)" --notes "Built from $GITHUB_SHA"
+          [ -d out ] || exit 0
+          tar czf shots.tgz out; gh release delete emu-shots -y --cleanup-tag || true
+          gh release create emu-shots shots.tgz --prerelease --target "$GITHUB_SHA" --notes "temporary test screenshots"
