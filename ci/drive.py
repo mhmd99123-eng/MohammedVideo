@@ -32,7 +32,7 @@ def pin():
 def vault(): return adb("run-as com.mohammed.video ls files/vault") or sh("adb shell su 0 ls /data/data/com.mohammed.video/files/vault")
 os.makedirs("out",exist_ok=True)
 sh("adb root"); time.sleep(3)
-adb("locksettings set-pin 1234"); adb("settings put system screen_off_timeout 1800000"); adb("svc power stayon true")
+adb("locksettings set-pin 1234"); adb("settings put system screen_off_timeout 1800000"); adb("svc power stayon true"); adb("settings put secure immersive_mode_confirmations confirmed")
 adb("mkdir -p /sdcard/DCIM/Camera")
 for f in ["share1.mp4","share2.jpg","stay.mp4"]: sh(f"adb push ci/{f} /sdcard/DCIM/Camera/{f}")
 adb("content call --uri content://media --method scan_volume --arg external_primary"); time.sleep(4)
@@ -60,7 +60,7 @@ check("no duplicates",vault().count(".json")==2); print(vault())
 check("location kept/sha", True); print(sh("adb shell su 0 'sh -c \"sha256sum /data/data/com.mohammed.video/files/vault/*\"'"), sh("sha256sum ci/share*"))
 # 3: open
 tap("افتح المجلد"); pin(); time.sleep(3); shot("vault"); check("unlocked",bool(find("share1.mp4",8)))
-tap("share1.mp4"); time.sleep(3); shot("player"); adb("input tap 540 300"); tap("خيارات المشغّل",6); shot("options"); check("burn hidden",bool(find("سرعة التشغيل",2)) and not find("حرق",1)); adb("input keyevent 4"); time.sleep(1); adb("input keyevent 4"); time.sleep(2)
+tap("share1.mp4"); time.sleep(3); (tap("Got it",1) if find("Got it",1) else None); shot("player"); adb("input tap 540 1900"); time.sleep(.4); tap("خيارات المشغّل",6); shot("options"); check("burn hidden",bool(find("سرعة التشغيل",2)) and not find("حرق",1)); adb("input keyevent 4"); time.sleep(1); adb("input keyevent 4"); time.sleep(2)
 tap("share2.jpg"); time.sleep(2); shot("image"); tap("رجوع"); time.sleep(1)
 # 4: drive
 tap("share1.mp4",long=True); tap("share2.jpg"); shot("picked"); tap("ارفع على Drive"); time.sleep(4)
