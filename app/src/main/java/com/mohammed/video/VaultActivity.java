@@ -97,7 +97,7 @@ public class VaultActivity extends Activity {
     grid.setAdapter(adapter);
     grid.setOnItemClickListener(
         (p, v, pos, id) -> {
-          if (picked.isEmpty()) open(items.get(pos));
+          if (picked.isEmpty()) open(items.get(pos), ((ViewGroup) v).getChildAt(0));
           else toggle(items.get(pos));
         });
     grid.setOnItemLongClickListener(
@@ -243,7 +243,13 @@ public class VaultActivity extends Activity {
                 ? ""
                 : items.size() + " ملف · " + Vault.size(bytes) + " · اضغط مطوّل للتحديد");
     empty.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
-    actions.setVisibility(picked.isEmpty() ? View.GONE : View.VISIBLE);
+    boolean acting = !picked.isEmpty();
+    if (acting && actions.getVisibility() != View.VISIBLE) {
+      actions.setAlpha(0);
+      actions.setTranslationY(Ui.dp(this, 40));
+      actions.animate().alpha(1).translationY(0).setDuration(220);
+    }
+    actions.setVisibility(acting ? View.VISIBLE : View.GONE);
     adapter.notifyDataSetChanged();
   }
 
@@ -265,12 +271,13 @@ public class VaultActivity extends Activity {
     return out;
   }
 
-  private void open(Vault.Entry e) {
+  private void open(Vault.Entry e, View from) {
     startActivity(
         new Intent(this, e.video() ? PlayerActivity.class : ImageActivity.class)
             .setData(Uri.fromFile(e.file))
             .putExtra("name", e.name)
-            .putExtra("vault", true));
+            .putExtra("vault", true),
+        Ui.growFrom(from));
   }
 
   // ---- Actions ----
@@ -432,6 +439,10 @@ public class VaultActivity extends Activity {
         h.name.setEllipsize(TextUtils.TruncateAt.END);
         h.name.setPadding(2, Ui.dp(a, 7), 2, 0);
         box.addView(h.name);
+        h.watched = new Ui.Watched(a);
+        frame.addView(h.watched, new FrameLayout.LayoutParams(-1, Ui.dp(a, 3), Gravity.BOTTOM));
+        Ui.pressEffect(box);
+        Ui.enter(box, p);
         box.setTag(h);
         tile = box;
       } else h = (Holder) tile.getTag();
@@ -443,6 +454,13 @@ public class VaultActivity extends Activity {
       tile.setContentDescription(e.name + (on ? "، محدد" : ""));
       h.image.setTag(e.id);
       Bitmap b = cache.get(e.id);
+      h.watched.set(
+          e.video()
+              ? getSharedPreferences("playback", 0).getInt(Uri.fromFile(e.file).toString(), 0)
+              : 0,
+          e.duration);
+      h.image.animate().cancel();
+      h.image.setAlpha(1f);
       h.image.setImageBitmap(b);
       if (b == null) {
         ImageView target = h.image;
@@ -463,7 +481,7 @@ public class VaultActivity extends Activity {
               cache.put(e.id, thumb);
               main.post(
                   () -> {
-                    if (!destroyed && e.id.equals(target.getTag())) target.setImageBitmap(thumb);
+                    if (!destroyed && e.id.equals(target.getTag())) Ui.fadeIn(target, thumb);
                   });
             });
       }
@@ -474,6 +492,7 @@ public class VaultActivity extends Activity {
   private static final class Holder {
     ImageView image;
     TextView name, badge, check;
+    Ui.Watched watched;
   }
 
   @Override

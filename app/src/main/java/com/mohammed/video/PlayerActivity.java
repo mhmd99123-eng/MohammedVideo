@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -19,6 +18,7 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceView;
@@ -39,6 +39,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.SeekParameters;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public class PlayerActivity extends Activity {
@@ -50,20 +51,39 @@ public class PlayerActivity extends Activity {
   private ExoPlayer player;
   private FrameLayout root, viewport, chrome;
   private LinearLayout top, bottom, transport;
-  private PlayerButton play, unlock;
+  private PlayerButton play, unlock, rewind, forward;
   private TextView elapsed, total, feedback;
-  private SeekBar seek;
-  private View surfaceTouch;
+  private TimeBar seek;
+  private PlayerFx fx;
+  private View surfaceTouch, cover;
   private Uri uri;
   private String name;
   private int position, videoWidth, videoHeight;
   private float speed = 1;
   private boolean prepared, foreground, ended, dragging, menuOpen, locked, crop, fingerDown;
   private boolean wantsPlay = true, controlsVisible = true, vault;
-  private long lastSavedAt;
+  private boolean scrubbing, peeking, holding, resumeAfterScrub, seekPending, shownFirstFrame;
+  private int scrubStart, scrubPosition, scrubShown;
+  private long lastSavedAt, seekStarted;
 
   private final Runnable hideControls = () -> setControlsVisible(false);
-  private final Runnable clearFeedback = () -> feedback.setVisibility(View.GONE);
+  private final Runnable clearFeedback =
+      () ->
+          feedback
+              .animate()
+              .alpha(0)
+              .setDuration(180)
+              .withEndAction(() -> feedback.setVisibility(View.GONE));
+  private final Runnable endPeek =
+      () -> {
+        peeking = false;
+        layoutControls();
+      };
+  private final Runnable retryPreview =
+      () -> {
+        seekPending = false;
+        previewFrame();
+      };
   private final Runnable tick =
       new Runnable() {
         @Override
@@ -72,7 +92,8 @@ public class PlayerActivity extends Activity {
           updateControls();
           if (isPlaying() && android.os.SystemClock.uptimeMillis() - lastSavedAt >= 5000)
             savePosition();
-          handler.postDelayed(this, 250);
+          // Often enough for the bar to move evenly while it is on screen.
+          handler.postDelayed(this, controlsVisible && isPlaying() ? 50 : 250);
         }
       };
 
@@ -129,6 +150,19 @@ public class PlayerActivity extends Activity {
           }
 
           @Override
+          public void onRenderedFirstFrame() {
+            if (!shownFirstFrame) {
+              shownFirstFrame = true;
+              cover.animate().alpha(0).setDuration(260).withEndAction(() -> cover.setVisibility(View.GONE));
+            }
+            // Also called after every seek: the picture has caught up with the finger.
+            if (scrubbing) {
+              seekPending = false;
+              previewFrame();
+            }
+          }
+
+          @Override
           public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY && !prepared) {
               prepared = true;
@@ -138,7 +172,7 @@ public class PlayerActivity extends Activity {
               if (wantsPlay && foreground) startPlayback();
               updateControls();
               scheduleHide();
-            } else if (state == Player.STATE_ENDED) {
+            } else if (state == Player.STATE_ENDED && !scrubbing) {
               ended = true;
               wantsPlay = false;
               position = 0;
@@ -230,6 +264,10 @@ public class PlayerActivity extends Activity {
     viewport.addView(video, frame(-1, -1, Gravity.CENTER));
     viewport.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layoutVideo());
 
+    cover = new View(this);
+    cover.setBackgroundColor(Color.BLACK);
+    root.addView(cover, frame(-1, -1, Gravity.CENTER));
+
     surfaceTouch = new View(this);
     surfaceTouch.setContentDescription("إظهار أو إخفاء أدوات المشغّل");
     surfaceTouch.setFocusable(true);
@@ -237,6 +275,8 @@ public class PlayerActivity extends Activity {
     surfaceTouch.setOnTouchListener(new PlayerGestures());
     root.addView(surfaceTouch, frame(-1, -1, Gravity.CENTER));
 
+    fx = new PlayerFx(this);
+    root.addView(fx, frame(-1, -1, Gravity.CENTER));
     chrome = new FrameLayout(this);
     root.addView(chrome, frame(-1, -1, Gravity.CENTER));
     top = Ui.row(this);
@@ -255,12 +295,14 @@ public class PlayerActivity extends Activity {
 
     transport = Ui.row(this);
     transport.setGravity(Gravity.CENTER);
-    transport.addView(button("rewind", "رجوع ١٠ ثوانٍ", () -> seekBy(-SKIP_MS)), row(56, 56));
+    rewind = button("rewind", "رجوع ١٠ ثوانٍ", () -> seekBy(-SKIP_MS));
+    transport.addView(rewind, row(56, 56));
     play = button("pause", "إيقاف مؤقت", this::togglePlayback);
     LinearLayout.LayoutParams playBounds = row(68, 68);
     playBounds.setMargins(dp(16), 0, dp(16), 0);
     transport.addView(play, playBounds);
-    transport.addView(button("forward", "تقديم ١٠ ثوانٍ", () -> seekBy(SKIP_MS)), row(56, 56));
+    forward = button("forward", "تقديم ١٠ ثوانٍ", () -> seekBy(SKIP_MS));
+    transport.addView(forward, row(56, 56));
     chrome.addView(transport, frame(-2, -2, Gravity.CENTER));
 
     bottom = Ui.row(this);
@@ -270,33 +312,29 @@ public class PlayerActivity extends Activity {
     total = timestamp();
     total.setTextColor(0xffb8c4d6);
     bottom.addView(elapsed, row(-2, -2));
-    seek = new SeekBar(this);
+    seek = new TimeBar(this);
     seek.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
     seek.setContentDescription("موضع التشغيل");
-    seek.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
-    seek.setProgressBackgroundTintList(ColorStateList.valueOf(0x88ffffff));
-    seek.setThumbTintList(ColorStateList.valueOf(Ui.ACCENT));
     seek.setEnabled(false);
     seek.setOnSeekBarChangeListener(
         new SeekBar.OnSeekBarChangeListener() {
           @Override
           public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
             if (!fromUser) return;
-            elapsed.setText(Ui.time(value));
-            if (!dragging) seekTo(value);
+            if (dragging) scrubTo(value);
+            else seekTo(value);
           }
 
           @Override
           public void onStartTrackingTouch(SeekBar bar) {
             dragging = true;
-            handler.removeCallbacks(hideControls);
+            beginScrub();
           }
 
           @Override
           public void onStopTrackingTouch(SeekBar bar) {
             dragging = false;
-            seekTo(bar.getProgress());
-            scheduleHide();
+            endScrub(true);
           }
         });
     bottom.addView(seek, new LinearLayout.LayoutParams(0, dp(48), 1));
@@ -360,6 +398,7 @@ public class PlayerActivity extends Activity {
             return super.performAccessibilityAction(view, action, args);
           }
         });
+    for (View part : new View[] {top, transport, bottom, unlock}) part.setVisibility(View.GONE);
     setContentView(root);
     setControlsVisible(true);
   }
@@ -417,32 +456,54 @@ public class PlayerActivity extends Activity {
       bounds.height = size[1];
       video.setLayoutParams(bounds);
     }
+    fx.picture(Math.min(size[0], viewport.getWidth()), Math.min(size[1], viewport.getHeight()));
   }
 
   private void setControlsVisible(boolean show) {
     controlsVisible = show;
     handler.removeCallbacks(hideControls);
-    chrome.animate().cancel();
+    layoutControls();
+    if (show) scheduleHide();
+  }
+
+  /** While a swipe or a skip is shown, only the time bar stays: the rest would cover the picture. */
+  private void layoutControls() {
+    boolean full = controlsVisible && !locked && !scrubbing && !peeking;
+    glide(top, full, -dp(28), 1);
+    glide(transport, full, 0, .86f);
+    glide(bottom, !locked && (controlsVisible || scrubbing || peeking), dp(28), 1);
+    glide(unlock, locked && controlsVisible, dp(20), 1);
+  }
+
+  private void glide(View part, boolean show, int away, float shrink) {
+    if (part.getTag() != null && (Boolean) part.getTag() == show) return;
+    part.setTag(show);
+    part.animate().cancel();
     if (show) {
-      chrome.setVisibility(View.VISIBLE);
-      chrome.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-      top.setVisibility(locked ? View.GONE : View.VISIBLE);
-      bottom.setVisibility(locked ? View.GONE : View.VISIBLE);
-      transport.setVisibility(locked ? View.GONE : View.VISIBLE);
-      unlock.setVisibility(locked ? View.VISIBLE : View.GONE);
-      chrome.animate().alpha(1).setDuration(140).withEndAction(null).start();
-      scheduleHide();
+      if (part.getVisibility() != View.VISIBLE) {
+        part.setAlpha(0);
+        part.setTranslationY(away);
+        part.setScaleX(shrink);
+        part.setScaleY(shrink);
+        part.setVisibility(View.VISIBLE);
+      }
+      part.animate()
+          .alpha(1)
+          .translationY(0)
+          .scaleX(1)
+          .scaleY(1)
+          .setDuration(220)
+          .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+          .withEndAction(null);
     } else {
-      chrome.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-      chrome
-          .animate()
+      part.animate()
           .alpha(0)
-          .setDuration(160)
-          .withEndAction(
-              () -> {
-                if (!controlsVisible) chrome.setVisibility(View.GONE);
-              })
-          .start();
+          .translationY(away)
+          .scaleX(shrink)
+          .scaleY(shrink)
+          .setDuration(170)
+          .setInterpolator(new android.view.animation.AccelerateInterpolator(1.4f))
+          .withEndAction(() -> part.setVisibility(View.GONE));
     }
   }
 
@@ -455,6 +516,7 @@ public class PlayerActivity extends Activity {
     if (!foreground
         || !controlsVisible
         || dragging
+        || scrubbing
         || fingerDown
         || menuOpen
         || option("keep_controls", false)) return;
@@ -614,7 +676,7 @@ public class PlayerActivity extends Activity {
 
   private void applySpeed() {
     if (player == null) return;
-    player.setPlaybackSpeed(speed);
+    player.setPlaybackSpeed(holding ? 2 : speed);
   }
 
   private void togglePlayback() {
@@ -634,9 +696,91 @@ public class PlayerActivity extends Activity {
   }
 
   private void seekBy(int delta) {
-    if (!prepared) return;
-    seekTo((long) current() + delta);
-    showFeedback(delta < 0 ? "رجوع ١٠ ثوانٍ" : "تقديم ١٠ ثوانٍ");
+    // From a button the buttons stay put, so it can be pressed again.
+    (delta < 0 ? rewind : forward).spin();
+    seekBy(delta, root.getWidth() * (delta < 0 ? .18f : .82f), root.getHeight() / 2f, false);
+  }
+
+  private void seekBy(int delta, float x, float y, boolean gesture) {
+    if (!prepared || duration() <= 0) return;
+    int before = current();
+    int moved = PlayerLayout.clampPosition((long) before + delta, duration()) - before;
+    fx.skip(delta < 0 ? -1 : 1, Math.round(Math.abs(moved) / 1000f), x, y);
+    if (gesture || !controlsVisible) {
+      peeking = true;
+      layoutControls();
+      handler.removeCallbacks(endPeek);
+      handler.postDelayed(endPeek, PlayerFx.SKIP_WINDOW_MS + 250);
+    }
+    seekTo((long) before + delta);
+  }
+
+  /** Starts following the finger: playback waits and the picture moves with it. */
+  private void beginScrub() {
+    if (scrubbing || !prepared) return;
+    scrubbing = true;
+    scrubStart = scrubPosition = scrubShown = current();
+    resumeAfterScrub = wantsPlay && !ended;
+    player.setPlayWhenReady(false);
+    seek.mark(scrubStart);
+    handler.removeCallbacks(hideControls);
+    layoutControls();
+    surfaceTouch.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+  }
+
+  private void scrubTo(int target) {
+    if (!scrubbing) return;
+    target = PlayerLayout.clampPosition(target, duration());
+    boolean edge = target == 0 || target == duration();
+    if (edge && target != scrubPosition)
+      surfaceTouch.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+    scrubPosition = target;
+    seek.setProgress(target);
+    setTime(elapsed, target);
+    fx.scrub(target, scrubStart, duration());
+    previewFrame();
+  }
+
+  /**
+   * Shows the frame under the finger. Only one seek runs at a time, because piling them up is what
+   * makes a preview stutter. Fast moves use the nearest keyframe, slow ones the exact frame.
+   */
+  private void previewFrame() {
+    long now = android.os.SystemClock.uptimeMillis();
+    if (!scrubbing || scrubShown == scrubPosition) return;
+    if (seekPending && now - seekStarted < 350) return;
+    seekPending = true;
+    seekStarted = now;
+    player.setSeekParameters(
+        Math.abs(scrubPosition - scrubShown) > 2500
+            ? SeekParameters.CLOSEST_SYNC
+            : SeekParameters.EXACT);
+    scrubShown = scrubPosition;
+    // The very end has no frame to show.
+    player.seekTo(Math.min(scrubPosition, Math.max(0, duration() - 60)));
+    handler.removeCallbacks(retryPreview);
+    handler.postDelayed(retryPreview, 360);
+  }
+
+  private void endScrub(boolean keep) {
+    if (!scrubbing) return;
+    scrubbing = false;
+    seekPending = false;
+    handler.removeCallbacks(retryPreview);
+    player.setSeekParameters(SeekParameters.EXACT);
+    seek.mark(-1);
+    fx.endScrub();
+    seekTo(keep ? scrubPosition : scrubStart);
+    if (resumeAfterScrub && foreground) player.setPlayWhenReady(true);
+    layoutControls();
+    scheduleHide();
+  }
+
+  private void setHold(boolean on) {
+    if (holding == on) return;
+    holding = on;
+    fx.hold(on);
+    if (player != null) player.setPlaybackSpeed(on ? 2 : speed);
   }
 
   private void seekTo(long target) {
@@ -645,25 +789,37 @@ public class PlayerActivity extends Activity {
     position = PlayerLayout.clampPosition(target, duration());
     player.seekTo(position);
     seek.setProgress(position);
-    elapsed.setText(Ui.time(position));
+    setTime(elapsed, position);
+  }
+
+  /** Setting the same text again would still cost a layout pass. */
+  private static void setTime(TextView view, int ms) {
+    String text = Ui.time(ms);
+    if (!text.contentEquals(view.getText())) view.setText(text);
   }
 
   private void updateControls() {
-    if (!prepared) return;
+    if (!prepared || scrubbing) return;
     boolean playing = player != null && player.getPlayWhenReady() && !ended;
     play.setIcon(playing ? "pause" : "play", playing ? "إيقاف مؤقت" : "تشغيل");
     if (!dragging) {
       int current = current();
       if (seek.getMax() != duration()) seek.setMax(duration());
       seek.setProgress(current);
-      elapsed.setText(Ui.time(current));
-      total.setText(Ui.time(duration()));
+      setTime(elapsed, current);
+      setTime(total, duration());
     }
   }
 
   private void showFeedback(String text) {
     feedback.setText(text);
-    feedback.setVisibility(View.VISIBLE);
+    feedback.animate().cancel();
+    if (feedback.getVisibility() != View.VISIBLE) {
+      feedback.setAlpha(0);
+      feedback.setTranslationY(-dp(10));
+      feedback.setVisibility(View.VISIBLE);
+    }
+    feedback.animate().alpha(1).translationY(0).setDuration(160).withEndAction(null);
     handler.removeCallbacks(clearFeedback);
     handler.postDelayed(clearFeedback, 900);
   }
@@ -689,10 +845,23 @@ public class PlayerActivity extends Activity {
               public boolean onDoubleTap(MotionEvent event) {
                 if (locked || !option("gestures", true)) return surfaceTouch.performClick();
                 float fraction = event.getX() / surfaceTouch.getWidth();
-                if (fraction < .35f) seekBy(-SKIP_MS);
-                else if (fraction > .65f) seekBy(SKIP_MS);
-                else togglePlayback();
+                if (fraction < .35f) seekBy(-SKIP_MS, event.getX(), event.getY(), true);
+                else if (fraction > .65f) seekBy(SKIP_MS, event.getX(), event.getY(), true);
+                else {
+                  togglePlayback();
+                  if (!controlsVisible) fx.pulse(wantsPlay);
+                }
+                surfaceTouch.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 return true;
+              }
+
+              @Override
+              public void onLongPress(MotionEvent event) {
+                if (locked || !option("gestures", true) || !isPlaying()) return;
+                if (event.getX() < surfaceTouch.getWidth() / 2f) return;
+                surfaceTouch.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                setControlsVisible(false);
+                setHold(true);
               }
             });
     private float x, y, brightness;
@@ -706,11 +875,8 @@ public class PlayerActivity extends Activity {
       VOLUME
     }
 
-    private int scrubPosition;
-
-    PlayerGestures() {
-      taps.setIsLongpressEnabled(false);
-    }
+    /** Set when this touch continues a run of skips, so one tap is enough for the next ten. */
+    private int chain;
 
     @Override
     public boolean onTouch(View view, MotionEvent event) {
@@ -720,6 +886,9 @@ public class PlayerActivity extends Activity {
           mode = Mode.NONE;
           x = event.getX();
           y = event.getY();
+          chain = 0;
+          if (x < view.getWidth() * .35f && fx.skipping(-1)) chain = -1;
+          else if (x > view.getWidth() * .65f && fx.skipping(1)) chain = 1;
           initialPosition = prepared ? current() : 0;
           volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
           brightness = getWindow().getAttributes().screenBrightness;
@@ -731,28 +900,32 @@ public class PlayerActivity extends Activity {
                         128)
                     / 255f;
           }
-          return taps.onTouchEvent(event);
+          return chain != 0 || taps.onTouchEvent(event);
         }
         case MotionEvent.ACTION_MOVE -> {
-          if (!prepared || event.getPointerCount() != 1) return taps.onTouchEvent(event);
+          if (holding) return true;
+          if (!prepared || event.getPointerCount() != 1)
+            return chain != 0 || mode != Mode.NONE || taps.onTouchEvent(event);
           float dx = event.getX() - x, dy = event.getY() - y;
           if (mode == Mode.NONE && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
             mode =
                 Math.abs(dx) > Math.abs(dy)
                     ? Mode.SEEK
                     : x < view.getWidth() / 2f ? Mode.BRIGHTNESS : Mode.VOLUME;
+            chain = 0;
             MotionEvent cancel = MotionEvent.obtain(event);
             cancel.setAction(MotionEvent.ACTION_CANCEL);
             taps.onTouchEvent(cancel);
             cancel.recycle();
+            if (mode == Mode.SEEK) beginScrub();
           }
           if (mode == Mode.SEEK) {
             int duration = duration();
-            scrubPosition =
+            scrubTo(
                 PlayerLayout.clampPosition(
-                    (long) initialPosition + Math.round(dx / view.getWidth() * Math.min(duration, 120000)),
-                    duration);
-            showFeedback(Ui.time(scrubPosition) + " / " + Ui.time(duration));
+                    (long) initialPosition
+                        + Math.round(dx / view.getWidth() * Math.min(duration, 120000)),
+                    duration));
           } else if (mode == Mode.VOLUME) {
             int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             int level =
@@ -764,20 +937,25 @@ public class PlayerActivity extends Activity {
                 return true;
               }
             }
-            showFeedback("الصوت " + Math.round(100f * level / Math.max(1, max)) + "٪");
+            fx.level(true, level / (float) Math.max(1, max));
           } else if (mode == Mode.BRIGHTNESS) {
             float level = Math.max(.02f, Math.min(1, brightness - dy / view.getHeight() * 2));
             WindowManager.LayoutParams attrs = getWindow().getAttributes();
             attrs.screenBrightness = level;
             getWindow().setAttributes(attrs);
-            showFeedback("السطوع " + Math.round(100 * level) + "٪");
-          } else return taps.onTouchEvent(event);
+            fx.level(false, level);
+          } else return chain != 0 || taps.onTouchEvent(event);
           return true;
         }
         case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          boolean up = event.getActionMasked() == MotionEvent.ACTION_UP;
+          if (holding) setHold(false);
+          if (mode == Mode.NONE && chain != 0) {
+            if (up) seekBy(chain * SKIP_MS, event.getX(), event.getY(), true);
+            return true;
+          }
           if (mode == Mode.NONE) return taps.onTouchEvent(event);
-          if (mode == Mode.SEEK && event.getActionMasked() == MotionEvent.ACTION_UP)
-            seekTo(scrubPosition);
+          if (mode == Mode.SEEK) endScrub(up);
           mode = Mode.NONE;
           return true;
         }
@@ -840,6 +1018,8 @@ public class PlayerActivity extends Activity {
 
   @Override
   protected void onPause() {
+    endScrub(true);
+    setHold(false);
     foreground = false;
     fingerDown = false;
     dragging = false;
@@ -868,6 +1048,14 @@ public class PlayerActivity extends Activity {
     out.putFloat("rate", speed);
     out.putBoolean("crop", crop);
     out.putBoolean("locked", locked);
+  }
+
+  @Override
+  public void finish() {
+    if (Build.VERSION.SDK_INT >= 34)
+      overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.stay, R.anim.player_close);
+    super.finish();
+    if (Build.VERSION.SDK_INT < 34) overridePendingTransition(R.anim.stay, R.anim.player_close);
   }
 
   @Override

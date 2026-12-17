@@ -14,6 +14,7 @@ final class PlayerButton extends View {
   private final Path path = new Path();
   private String icon;
   private boolean highContrast;
+  private float turn, pop = 1;
 
   PlayerButton(Context context, String icon, String description) {
     super(context);
@@ -24,9 +25,33 @@ final class PlayerButton extends View {
 
   void setIcon(String icon, String description) {
     if (icon.equals(this.icon)) return;
+    if (this.icon != null && isShown()) {
+      android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(.55f, 1);
+      a.setDuration(260);
+      a.setInterpolator(new android.view.animation.OvershootInterpolator(2.2f));
+      a.addUpdateListener(
+          v -> {
+            pop = (float) v.getAnimatedValue();
+            invalidate();
+          });
+      a.start();
+    }
     this.icon = icon;
     setContentDescription(description);
     invalidate();
+  }
+
+  /** Turns the skip arrow once, in the direction it skips. */
+  void spin() {
+    android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(0, 360);
+    a.setDuration(420);
+    a.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+    a.addUpdateListener(
+        v -> {
+          turn = (float) v.getAnimatedValue() % 360;
+          invalidate();
+        });
+    a.start();
   }
 
   void setHighContrast(boolean enabled) {
@@ -42,6 +67,8 @@ final class PlayerButton extends View {
   @Override
   protected void drawableStateChanged() {
     super.drawableStateChanged();
+    float size = isPressed() ? .88f : 1;
+    animate().scaleX(size).scaleY(size).setDuration(isPressed() ? 80 : 180).start();
     invalidate();
   }
 
@@ -64,6 +91,7 @@ final class PlayerButton extends View {
       paint.setColor(highlight ? Ui.ACCENT : 0xaa3d8bff);
       canvas.drawCircle(0, 0, main ? 21.5f : 18.5f, paint);
     }
+    canvas.scale(pop, pop);
     paint.setColor(Color.WHITE);
     paint.setStrokeCap(Paint.Cap.ROUND);
     paint.setStrokeJoin(Paint.Join.ROUND);
@@ -97,6 +125,7 @@ final class PlayerButton extends View {
         boolean rewind = icon.equals("rewind");
         canvas.save();
         if (rewind) canvas.scale(-1, 1);
+        canvas.rotate(turn);
         canvas.drawArc(-10, -10, 10, 10, -72, 306, false, paint);
         canvas.drawLine(5.9f, -8, 3, -11, paint);
         canvas.drawLine(5.9f, -8, 1.3f, -7, paint);
