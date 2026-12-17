@@ -94,6 +94,10 @@ final class CaptionView extends View {
     in = Math.min(1, in + dt / 150f);
     out = Math.max(0, out - dt / 110f);
     float base = Math.min(bottom > 0 ? bottom - 10 * d : getHeight(), getHeight() - lift - 8 * d);
+    // Upright, there is empty space under the picture: there the text covers nothing at all.
+    Bitmap any = now != null ? now : old;
+    if (any != null && bottom > 0 && getHeight() - bottom > 260 * d)
+      base = bottom + 12 * d + any.getHeight();
     if (old != null && out > 0) {
       paint.setAlpha(Math.round(255 * out));
       c.drawBitmap(old, 0, base - old.getHeight() - (1 - out) * 6 * d, paint);
