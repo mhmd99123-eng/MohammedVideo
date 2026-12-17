@@ -1392,7 +1392,8 @@ public class PlayerActivity extends Activity {
 
   private void togglePlayback() {
     if (!prepared) return;
-    if (isPlaying()) {
+    // Asking the player itself would be wrong for a moment after a seek, while it is loading.
+    if (wantsPlay && !ended) {
       wantsPlay = false;
       if (player != null) player.setPlayWhenReady(false);
       savePosition();
