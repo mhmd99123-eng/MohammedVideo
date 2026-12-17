@@ -14,7 +14,7 @@
  <application android:hasFragileUserData="true" android:manageSpaceActivity=".VaultActivity" android:name=".App" android:theme="@style/AppTheme" android:label="مشغّل محمد" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:supportsRtl="true" android:usesCleartextTraffic="false">
   <service android:name=".BurnService" android:exported="false" android:foregroundServiceType="dataSync|mediaProcessing"/>
   <activity android:name=".BurnActivity" android:exported="false"/>
-  <activity android:name=".PlayerActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+  <activity android:name=".PlayerActivity" android:exported="false" android:supportsPictureInPicture="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
   <provider android:name=".VaultProvider" android:authorities="com.mohammed.video.vault" android:exported="false" android:grantUriPermissions="true"/>
   <activity android:name=".VaultActivity" android:exported="false" android:launchMode="singleTop" android:label="المجلد الآمن" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
   <activity android:name=".ImageActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>

@@ -41,7 +41,11 @@ public class MainActivity extends Activity {
   Adapter adapter;
   int sortMode = 0, generation = 0, columns = 2;
   float pinch = 1;
-  TextView resumeCard;
+  TextView resumeCard, move, refresh;
+  LinearLayout moveBar;
+  FrameLayout screen;
+  Sheet sheet;
+  final LinkedHashSet<Uri> picked = new LinkedHashSet<>();
   boolean destroyed = false, loading = false;
   String query = "";
   final ContentObserver observer =
@@ -110,7 +114,14 @@ public class MainActivity extends Activity {
     TextView title = Ui.text(this, "فيديوهاتك", 34, Ui.TEXT);
     Ui.bold(title);
     heading.addView(title, new LinearLayout.LayoutParams(0, Ui.dp(this, 66), 1));
-    heading.addView(Ui.button(this, "↻", () -> load()));
+    refresh = Ui.button(this, "↻", () -> {});
+    refresh.setOnClickListener(
+        v -> {
+          refresh.setRotation(0);
+          refresh.animate().rotation(360).setDuration(600);
+          load();
+        });
+    heading.addView(refresh);
     root.addView(heading);
     count = Ui.text(this, "جميع فيديوهات الجوال · بدون مجلدات", 13, Ui.MUTED);
     root.addView(count);
@@ -142,23 +153,24 @@ public class MainActivity extends Activity {
         Ui.button(
             this,
             "الأحدث أولًا ▾",
-            () ->
-                new AlertDialog.Builder(this)
-                    .setTitle("ترتيب الفيديوهات")
-                    .setSingleChoiceItems(
-                        new String[] {"الأحدث أولًا", "الأقدم أولًا", "الاسم", "الأطول أولًا"},
-                        sortMode,
-                        (d, w) -> {
-                          sortMode = w;
-                          sort.setText(
-                              new String[] {
-                                    "الأحدث أولًا ▾", "الأقدم أولًا ▾", "الاسم ▾", "الأطول أولًا ▾"
-                                  }
-                                  [w]);
-                          filter();
-                          d.dismiss();
-                        })
-                    .show());
+            () -> {
+              String[] names = {"الأحدث أولًا", "الأقدم أولًا", "الاسم", "الأطول أولًا"};
+              sheet = new Sheet(this, "ترتيب الفيديوهات", () -> sheet = null);
+              for (int i = 0; i < names.length; i++) {
+                int w = i;
+                sheet.row(
+                    "sort",
+                    names[i],
+                    i == sortMode ? "✓" : null,
+                    () -> {
+                      sortMode = w;
+                      sort.setText(names[w] + " ▾");
+                      filter();
+                      showColumns();
+                    });
+              }
+              sheet.show(screen);
+            });
     options.addView(sort);
     LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(-2, -2);
     vp.setMarginStart(Ui.dp(this, 10));
@@ -177,11 +189,9 @@ public class MainActivity extends Activity {
               String last = getSharedPreferences("playback", 0).getString("lastUri", "");
               for (Item it : all)
                 if (it.uri.toString().equals(last)) {
+                  queue();
                   startActivity(
-                      new Intent(this, PlayerActivity.class)
-                          .setData(it.uri)
-                          .putExtra("name", it.name),
-                      Ui.growFrom(resumeCard));
+                      player(it, resumeCard).putExtra("resume", true), Ui.growFrom(resumeCard));
                   break;
                 }
             });
@@ -236,18 +246,123 @@ public class MainActivity extends Activity {
     grid.setOnItemClickListener(
         (p, v, pos, id) -> {
           Item it = shown.get(pos);
+          if (!picked.isEmpty()) {
+            pick(it);
+            return;
+          }
+          queue();
           ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
               .hideSoftInputFromWindow(search.getWindowToken(), 0);
           startActivity(
-              new Intent(this, PlayerActivity.class).setData(it.uri).putExtra("name", it.name),
+              player(it, ((ViewGroup) v).getChildAt(0)),
               Ui.growFrom(((ViewGroup) v).getChildAt(0)));
+        });
+    grid.setOnItemLongClickListener(
+        (p, v, pos, id) -> {
+          pick(shown.get(pos));
+          return true;
         });
     content.addView(grid, new FrameLayout.LayoutParams(-1, -1));
     state = Ui.text(this, "", 16, Ui.MUTED);
     state.setGravity(Gravity.CENTER);
     state.setPadding(20, 20, 20, 20);
     content.addView(state, new FrameLayout.LayoutParams(-1, -1));
-    return root;
+    moveBar = Ui.row(this);
+    moveBar.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+    moveBar.setBackground(Ui.shape(0xfa1b1f27, Ui.dp(this, 24)));
+    moveBar.setVisibility(View.GONE);
+    move = Ui.button(this, "", this::movePicked);
+    move.setBackground(Ui.shape(Ui.ACCENT, Ui.dp(this, 18)));
+    move.setTextColor(Color.WHITE);
+    moveBar.addView(move, new LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1));
+    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, Ui.dp(this, 50));
+    cp.setMarginStart(Ui.dp(this, 8));
+    moveBar.addView(Ui.button(this, "إلغاء", this::onBackPressed), cp);
+    FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+    mp.bottomMargin = Ui.dp(this, 14);
+    content.addView(moveBar, mp);
+    screen = new FrameLayout(this);
+    screen.addView(root, new FrameLayout.LayoutParams(-1, -1));
+    // The header arrives from the top down, just ahead of the tiles.
+    for (int i = 0; i < root.getChildCount() - 1; i++) {
+      View part = root.getChildAt(i);
+      part.setAlpha(0);
+      part.setTranslationY(-Ui.dp(this, 14));
+      part.animate()
+          .alpha(1)
+          .translationY(0)
+          .setStartDelay(i * 40L)
+          .setDuration(300)
+          .setInterpolator(new android.view.animation.DecelerateInterpolator(2));
+    }
+    return screen;
+  }
+
+  Intent player(Item it, View from) {
+    Intent open =
+        new Intent(this, PlayerActivity.class).setData(it.uri).putExtra("name", it.name);
+    open.setSourceBounds(Ui.bounds(from));
+    return open;
+  }
+
+  void queue() {
+    ArrayList<PlayQueue.Item> list = new ArrayList<>();
+    for (Item i : shown) list.add(new PlayQueue.Item(i.uri, i.name));
+    PlayQueue.set(list);
+  }
+
+  void pick(Item it) {
+    if (!picked.remove(it.uri)) picked.add(it.uri);
+    showPicked();
+    adapter.notifyDataSetChanged();
+  }
+
+  void showPicked() {
+    boolean on = !picked.isEmpty();
+    move.setText("نقل للمجلد الآمن (" + picked.size() + ")");
+    if (on == (moveBar.getVisibility() == View.VISIBLE)) return;
+    if (on) {
+      moveBar.setVisibility(View.VISIBLE);
+      moveBar.setAlpha(0);
+      moveBar.setTranslationY(Ui.dp(this, 70));
+      moveBar
+          .animate()
+          .alpha(1)
+          .translationY(0)
+          .setDuration(340)
+          .setInterpolator(new android.view.animation.OvershootInterpolator(1.3f))
+          .withEndAction(null);
+    } else
+      moveBar
+          .animate()
+          .alpha(0)
+          .translationY(Ui.dp(this, 70))
+          .setDuration(180)
+          .setInterpolator(new android.view.animation.AccelerateInterpolator())
+          .withEndAction(() -> moveBar.setVisibility(View.GONE));
+  }
+
+  void movePicked() {
+    ArrayList<Uri> list = new ArrayList<>(picked);
+    if (list.isEmpty()) return;
+    picked.clear();
+    showPicked();
+    adapter.notifyDataSetChanged();
+    startActivity(
+        new Intent(this, ImportActivity.class)
+            .setAction(Intent.ACTION_SEND_MULTIPLE)
+            .setType("video/*")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, list));
+  }
+
+  @Override
+  public void onBackPressed() {
+    if (sheet != null) sheet.dismiss();
+    else if (!picked.isEmpty()) {
+      picked.clear();
+      showPicked();
+      adapter.notifyDataSetChanged();
+    } else super.onBackPressed();
   }
 
   void showColumns() {
@@ -377,6 +492,10 @@ public class MainActivity extends Activity {
                 loading = false;
                 all.clear();
                 all.addAll(found);
+                HashSet<Uri> present = new HashSet<>();
+                for (Item i : found) present.add(i.uri);
+                picked.retainAll(present);
+                showPicked();
                 filter();
                 if (err != null) {
                   state.setVisibility(View.VISIBLE);
@@ -470,6 +589,11 @@ public class MainActivity extends Activity {
         frame.addView(
             h.watched,
             new FrameLayout.LayoutParams(-1, Ui.dp(MainActivity.this, 3), Gravity.BOTTOM));
+        h.check = Ui.text(MainActivity.this, "✓", 26, Color.WHITE);
+        h.check.setGravity(Gravity.CENTER);
+        h.check.setBackgroundColor(0x993d8bff);
+        h.check.setVisibility(View.GONE);
+        frame.addView(h.check, new FrameLayout.LayoutParams(-1, -1));
         Ui.pressEffect(tile);
         Ui.enter(tile, p);
         convert = tile;
@@ -486,6 +610,11 @@ public class MainActivity extends Activity {
       Item it = shown.get(p);
       h.name.setText(it.name);
       h.duration.setText(Ui.time(it.duration));
+      boolean on = picked.contains(it.uri);
+      if (on && h.check.getVisibility() != View.VISIBLE && it.uri.equals(h.check.getTag()))
+        Ui.pop(h.check);
+      h.check.setTag(it.uri);
+      h.check.setVisibility(on ? View.VISIBLE : View.GONE);
       h.image.setContentDescription(it.name);
       String key = it.uri.toString();
       h.image.setTag(key);
@@ -494,6 +623,7 @@ public class MainActivity extends Activity {
       h.image.animate().cancel();
       h.image.setAlpha(1f);
       h.image.setImageBitmap(b);
+      Ui.waiting(frame, b == null);
       if (b == null) {
         ImageView target = h.image;
         thumbs.execute(
@@ -508,7 +638,9 @@ public class MainActivity extends Activity {
                 Bitmap result = thumb;
                 main.post(
                     () -> {
-                      if (!destroyed && key.equals(target.getTag())) Ui.fadeIn(target, result);
+                      if (destroyed || !key.equals(target.getTag())) return;
+                      Ui.waiting(frame, false);
+                      Ui.fadeIn(target, result);
                     });
               }
             });
@@ -519,7 +651,7 @@ public class MainActivity extends Activity {
 
   static class Holder {
     ImageView image;
-    TextView name, duration;
+    TextView name, duration, check;
     Ui.Watched watched;
   }
 

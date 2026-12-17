@@ -32,8 +32,9 @@ public class VaultActivity extends Activity {
   private final Adapter adapter = new Adapter();
   private LinearLayout content, lockScreen, actions;
   private TextView count, empty, lockText;
-  private boolean asking, autoAsk = true, destroyed, working;
+  private boolean asking, autoAsk = true, destroyed, working, revealing;
   private CancellationSignal prompt;
+  private LockArt lock;
 
   @Override
   protected void onCreate(Bundle state) {
@@ -60,6 +61,10 @@ public class VaultActivity extends Activity {
     lockScreen.setGravity(Gravity.CENTER);
     int pad = Ui.dp(this, 28);
     lockScreen.setPadding(pad, pad, pad, pad);
+    lock = new LockArt(this);
+    LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150));
+    ap.bottomMargin = Ui.dp(this, 22);
+    lockScreen.addView(lock, ap);
     TextView title = Ui.text(this, "المجلد الآمن مقفل", 24, Ui.TEXT);
     Ui.bold(title);
     title.setGravity(Gravity.CENTER);
@@ -149,6 +154,8 @@ public class VaultActivity extends Activity {
   // ---- Lock ----
 
   private void show() {
+    if (revealing) return;
+    if (!Vault.unlocked) lock.state(LockArt.LOCKED);
     boolean open = Vault.unlocked;
     content.setVisibility(open ? View.VISIBLE : View.GONE);
     lockScreen.setVisibility(open ? View.GONE : View.VISIBLE);
@@ -158,6 +165,40 @@ public class VaultActivity extends Activity {
       items.clear();
       adapter.notifyDataSetChanged();
     }
+  }
+
+  /** The padlock swings open, then the files rise into view. */
+  private void reveal() {
+    if (lockScreen.getVisibility() != View.VISIBLE) {
+      show();
+      return;
+    }
+    revealing = true;
+    lock.state(LockArt.OPEN);
+    lockScreen
+        .animate()
+        .alpha(0)
+        .scaleX(1.12f)
+        .scaleY(1.12f)
+        .setStartDelay(360)
+        .setDuration(200)
+        .withEndAction(
+            () -> {
+              revealing = false;
+              lockScreen.setAlpha(1);
+              lockScreen.setScaleX(1);
+              lockScreen.setScaleY(1);
+              show();
+              if (!Vault.unlocked) return;
+              content.setAlpha(0);
+              content.setTranslationY(Ui.dp(this, 40));
+              content
+                  .animate()
+                  .alpha(1)
+                  .translationY(0)
+                  .setDuration(320)
+                  .setInterpolator(new android.view.animation.DecelerateInterpolator(2));
+            });
   }
 
   private void authenticate() {
@@ -186,7 +227,7 @@ public class VaultActivity extends Activity {
                 asking = false;
                 if (destroyed) return;
                 Vault.unlocked = true;
-                show();
+                reveal();
               }
 
               @Override
@@ -272,11 +313,18 @@ public class VaultActivity extends Activity {
   }
 
   private void open(Vault.Entry e, View from) {
-    startActivity(
+    ArrayList<PlayQueue.Item> list = new ArrayList<>();
+    for (Vault.Entry i : items)
+      if (i.video()) list.add(new PlayQueue.Item(Uri.fromFile(i.file), i.name));
+    if (e.video()) PlayQueue.set(list);
+    Intent show =
         new Intent(this, e.video() ? PlayerActivity.class : ImageActivity.class)
             .setData(Uri.fromFile(e.file))
             .putExtra("name", e.name)
-            .putExtra("vault", true),
+            .putExtra("vault", true);
+    show.setSourceBounds(Ui.bounds(from));
+    startActivity(
+        show,
         Ui.growFrom(from));
   }
 
@@ -450,6 +498,9 @@ public class VaultActivity extends Activity {
       boolean on = picked.contains(e.id);
       h.name.setText(e.name);
       h.badge.setText(e.video() ? Ui.time(e.duration) : "صورة");
+      if (on && h.check.getVisibility() != View.VISIBLE && e.id.equals(h.check.getTag()))
+        Ui.pop(h.check);
+      h.check.setTag(e.id);
       h.check.setVisibility(on ? View.VISIBLE : View.GONE);
       tile.setContentDescription(e.name + (on ? "، محدد" : ""));
       h.image.setTag(e.id);

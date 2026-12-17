@@ -25,6 +25,7 @@ public class ImportActivity extends Activity {
   private ArrayList<Uri> incoming;
   private TextView title, status, open, close;
   private ProgressBar bar;
+  private LockArt art;
   private int saved, failed, unknown, withoutLocation;
   private long copied, total, lastUpdate;
   private String firstError;
@@ -85,6 +86,10 @@ public class ImportActivity extends Activity {
     int pad = Ui.dp(this, 28);
     root.setPadding(pad, pad, pad, pad);
     Ui.insets(root);
+    art = new LockArt(this);
+    LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(Ui.dp(this, 150), Ui.dp(this, 150));
+    ap.bottomMargin = Ui.dp(this, 22);
+    root.addView(art, ap);
     title = Ui.text(this, "ينقل للمجلد الآمن…", 24, Ui.TEXT);
     Ui.bold(title);
     title.setGravity(Gravity.CENTER);
@@ -119,6 +124,7 @@ public class ImportActivity extends Activity {
 
   private void start() {
     bar.setVisibility(View.VISIBLE);
+    art.state(LockArt.BUSY);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     Vault.importing = true;
     io.execute(
@@ -285,13 +291,18 @@ public class ImportActivity extends Activity {
     if (now - lastUpdate < 100) return;
     lastUpdate = now;
     int value = total <= 0 ? 0 : (int) Math.min(1000, copied * 1000 / total);
-    main.post(() -> bar.setProgress(value));
+    main.post(
+        () -> {
+          bar.setProgress(value);
+          art.progress(value / 1000f);
+        });
   }
 
   private void copiedAll() {
     if (destroyed) return;
     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     bar.setProgress(1000);
+    art.progress(1);
     if (originals.isEmpty()) {
       summary(false);
     } else if (resumed) askDelete();
@@ -355,9 +366,15 @@ public class ImportActivity extends Activity {
   private void finished(String heading, String details) {
     title.setText(heading);
     status.setText(details);
+    art.state(saved > 0 ? LockArt.DONE : LockArt.LOCKED);
     bar.setVisibility(View.GONE);
-    open.setVisibility(View.VISIBLE);
-    close.setVisibility(View.VISIBLE);
+    int delay = 0;
+    for (View b : new View[] {title, status, open, close}) {
+      b.setVisibility(View.VISIBLE);
+      b.setAlpha(0);
+      b.setTranslationY(Ui.dp(this, 18));
+      b.animate().alpha(1).translationY(0).setStartDelay(delay += 60).setDuration(260);
+    }
   }
 
   @Override

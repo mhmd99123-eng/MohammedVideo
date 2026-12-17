@@ -23,17 +23,23 @@ public final class App extends Application {
 
   /** Closes the private folder as soon as none of our screens is visible. */
   private static final class AutoLock implements ActivityLifecycleCallbacks {
-    private int visible;
+    private final java.util.HashSet<Activity> visible = new java.util.HashSet<>();
+
+    /** A floating video does not count: the folder must not stay open behind it. */
+    private void check() {
+      for (Activity a : visible) if (!a.isInPictureInPictureMode()) return;
+      Vault.unlocked = false;
+    }
 
     @Override
     public void onActivityStarted(Activity a) {
-      visible++;
+      visible.add(a);
     }
 
     @Override
     public void onActivityStopped(Activity a) {
-      visible--;
-      if (visible <= 0 && !a.isChangingConfigurations()) Vault.unlocked = false;
+      visible.remove(a);
+      if (!a.isChangingConfigurations()) check();
     }
 
     @Override
@@ -43,7 +49,9 @@ public final class App extends Application {
     public void onActivityResumed(Activity a) {}
 
     @Override
-    public void onActivityPaused(Activity a) {}
+    public void onActivityPaused(Activity a) {
+      if (a.isInPictureInPictureMode()) check();
+    }
 
     @Override
     public void onActivitySaveInstanceState(Activity a, Bundle b) {}

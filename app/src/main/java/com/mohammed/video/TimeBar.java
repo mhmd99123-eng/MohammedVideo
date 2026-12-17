@@ -14,7 +14,7 @@ final class TimeBar extends SeekBar {
   private final float d;
   private float shown = -1, grown;
   private long last;
-  private int from = -1;
+  private int from = -1, loopA = -1, loopB = -1;
   private boolean active;
 
   TimeBar(Context c) {
@@ -28,6 +28,13 @@ final class TimeBar extends SeekBar {
   void mark(int start) {
     from = start;
     active = start >= 0;
+    invalidate();
+  }
+
+  /** The repeated part: everything outside it is dimmed. -1 for an end that is not set. */
+  void loop(int a, int b) {
+    loopA = a;
+    loopB = b;
     invalidate();
   }
 
@@ -58,6 +65,17 @@ final class TimeBar extends SeekBar {
       c.drawRect(Math.min(m, x), y - half, Math.max(m, x), y + half, paint);
       paint.setColor(0xffffffff);
       c.drawRoundRect(m - d, y - half - 4 * d, m + d, y + half + 4 * d, d, d, paint);
+    }
+    if (loopA >= 0) {
+      float a = l + w * loopA / max, b = loopB < 0 ? a : l + w * loopB / max;
+      paint.setColor(0xa6000000);
+      if (loopB >= 0) {
+        c.drawRect(l, y - half, a, y + half, paint);
+        c.drawRect(b, y - half, l + w, y + half, paint);
+      }
+      paint.setColor(Ui.ACCENT_SOFT);
+      for (float m : new float[] {a, b})
+        c.drawRoundRect(m - 1.5f * d, y - 8 * d, m + 1.5f * d, y + 8 * d, d, d, paint);
     }
     if (grown > 0) {
       paint.setColor(Math.round(0x40 * grown) << 24 | (Ui.ACCENT & 0xffffff));
