@@ -30,7 +30,7 @@ public class MainActivity extends Activity {
           new LinkedBlockingQueue<Runnable>(48),
           new ThreadPoolExecutor.DiscardOldestPolicy());
   final LruCache<String, Bitmap> cache =
-      new LruCache<String, Bitmap>(20 * 1024 * 1024) {
+      new LruCache<String, Bitmap>((int) Math.min(96L << 20, Runtime.getRuntime().maxMemory() / 5)) {
         protected int sizeOf(String k, Bitmap b) {
           return b.getAllocationByteCount();
         }
@@ -180,7 +180,8 @@ public class MainActivity extends Activity {
                   startActivity(
                       new Intent(this, PlayerActivity.class)
                           .setData(it.uri)
-                          .putExtra("name", it.name));
+                          .putExtra("name", it.name),
+                      Ui.growFrom(resumeCard));
                   break;
                 }
             });
@@ -205,13 +206,11 @@ public class MainActivity extends Activity {
                 if (pinch > 1.22f && columns > 2) {
                   columns--;
                   pinch = 1;
-                  grid.setNumColumns(columns);
-                  grid.invalidateViews();
+                  showColumns();
                 } else if (pinch < .8f && columns < 4) {
                   columns++;
                   pinch = 1;
-                  grid.setNumColumns(columns);
-                  grid.invalidateViews();
+                  showColumns();
                 }
                 return true;
               }
@@ -240,7 +239,8 @@ public class MainActivity extends Activity {
           ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
               .hideSoftInputFromWindow(search.getWindowToken(), 0);
           startActivity(
-              new Intent(this, PlayerActivity.class).setData(it.uri).putExtra("name", it.name));
+              new Intent(this, PlayerActivity.class).setData(it.uri).putExtra("name", it.name),
+              Ui.growFrom(((ViewGroup) v).getChildAt(0)));
         });
     content.addView(grid, new FrameLayout.LayoutParams(-1, -1));
     state = Ui.text(this, "", 16, Ui.MUTED);
@@ -248,6 +248,16 @@ public class MainActivity extends Activity {
     state.setPadding(20, 20, 20, 20);
     content.addView(state, new FrameLayout.LayoutParams(-1, -1));
     return root;
+  }
+
+  void showColumns() {
+    grid.setNumColumns(columns);
+    grid.invalidateViews();
+    grid.animate().cancel();
+    grid.setAlpha(.35f);
+    grid.setScaleX(.97f);
+    grid.setScaleY(.97f);
+    grid.animate().alpha(1).scaleX(1).scaleY(1).setDuration(240);
   }
 
   boolean full() {
@@ -455,8 +465,13 @@ public class MainActivity extends Activity {
         h.name.setPadding(2, Ui.dp(MainActivity.this, 7), 2, 0);
         tile.addView(h.name);
         tile.setTag(h);
-        tile.setAlpha(0);
-        tile.animate().alpha(1).setDuration(180).start();
+        h.watched = new Ui.Watched(MainActivity.this);
+        h.watched.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        frame.addView(
+            h.watched,
+            new FrameLayout.LayoutParams(-1, Ui.dp(MainActivity.this, 3), Gravity.BOTTOM));
+        Ui.pressEffect(tile);
+        Ui.enter(tile, p);
         convert = tile;
       } else h = (Holder) convert.getTag();
       LinearLayout tile = (LinearLayout) convert;
@@ -465,14 +480,19 @@ public class MainActivity extends Activity {
           (getResources().getDisplayMetrics().widthPixels
                   - Ui.dp(MainActivity.this, 36 + (columns - 1) * 10))
               / columns;
-      frame.setLayoutParams(new LinearLayout.LayoutParams(-1, (int) (tileWidth * 1.02)));
+      // Only when it changes: new params on every bind made scrolling stutter.
+      if (frame.getLayoutParams().height != (int) (tileWidth * 1.02))
+        frame.setLayoutParams(new LinearLayout.LayoutParams(-1, (int) (tileWidth * 1.02)));
       Item it = shown.get(p);
       h.name.setText(it.name);
       h.duration.setText(Ui.time(it.duration));
       h.image.setContentDescription(it.name);
       String key = it.uri.toString();
       h.image.setTag(key);
+      h.watched.set(getSharedPreferences("playback", 0).getInt(key, 0), it.duration);
       Bitmap b = cache.get(key);
+      h.image.animate().cancel();
+      h.image.setAlpha(1f);
       h.image.setImageBitmap(b);
       if (b == null) {
         ImageView target = h.image;
@@ -488,7 +508,7 @@ public class MainActivity extends Activity {
                 Bitmap result = thumb;
                 main.post(
                     () -> {
-                      if (!destroyed && key.equals(target.getTag())) target.setImageBitmap(result);
+                      if (!destroyed && key.equals(target.getTag())) Ui.fadeIn(target, result);
                     });
               }
             });
@@ -500,6 +520,7 @@ public class MainActivity extends Activity {
   static class Holder {
     ImageView image;
     TextView name, duration;
+    Ui.Watched watched;
   }
 
   @Override

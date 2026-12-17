@@ -142,6 +142,72 @@ final class Ui {
     }
   }
 
+  /** Shrinks a list tile slightly while it is pressed. */
+  static void pressEffect(View tile) {
+    android.animation.StateListAnimator states = new android.animation.StateListAnimator();
+    states.addState(new int[] {android.R.attr.state_pressed}, scaleTo(tile, .95f, 110));
+    states.addState(new int[] {}, scaleTo(tile, 1, 200));
+    tile.setStateListAnimator(states);
+  }
+
+  private static android.animation.Animator scaleTo(View v, float size, int ms) {
+    android.animation.ObjectAnimator a =
+        android.animation.ObjectAnimator.ofPropertyValuesHolder(
+            v,
+            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, size),
+            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, size));
+    a.setDuration(ms);
+    return a;
+  }
+
+  /** New tiles rise into place, each a moment after the one before it. */
+  static void enter(View tile, int position) {
+    tile.setAlpha(0);
+    tile.setTranslationY(dp(tile.getContext(), 22));
+    tile.animate()
+        .alpha(1)
+        .translationY(0)
+        .setStartDelay(position < 8 ? position * 35L : 0)
+        .setDuration(260)
+        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f));
+  }
+
+  static void fadeIn(ImageView image, Bitmap b) {
+    image.setImageBitmap(b);
+    image.setAlpha(0f);
+    image.animate().alpha(1).setDuration(180);
+  }
+
+  /** Opens a screen by growing it out of the tile that was tapped. */
+  static android.os.Bundle growFrom(View tile) {
+    return ActivityOptions.makeScaleUpAnimation(tile, 0, 0, tile.getWidth(), tile.getHeight())
+        .toBundle();
+  }
+
+  /** The thin line on a thumbnail showing how much of the video was watched. */
+  static final class Watched extends View {
+    private final Paint paint = new Paint();
+    private float part;
+
+    Watched(Context c) {
+      super(c);
+    }
+
+    void set(long position, long duration) {
+      part = duration <= 0 || position < 1000 ? 0 : Math.min(1, position / (float) duration);
+      setVisibility(part > 0 ? VISIBLE : GONE);
+      invalidate();
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+      paint.setColor(0x66ffffff);
+      c.drawRect(0, 0, getWidth(), getHeight(), paint);
+      paint.setColor(ACCENT);
+      c.drawRect(0, 0, getWidth() * part, getHeight(), paint);
+    }
+  }
+
   /** Adds the status bar, navigation bar and camera cutout to the view's own padding. */
   static void insets(View v) {
     int l = v.getPaddingLeft(), t = v.getPaddingTop(), r = v.getPaddingRight();
