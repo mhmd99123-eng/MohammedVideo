@@ -6,7 +6,7 @@ def shot(name):
     global n; n+=1; sh(f"adb exec-out screencap -p > out/{n:02d}-{name}.png")
 def nodes():
     for _ in range(4):
-        adb("uiautomator dump /sdcard/u.xml"); x=adb("cat /sdcard/u.xml")
+        adb("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml"); x=adb("cat /sdcard/u.xml")
         if "<node" in x: break
         time.sleep(1)
     out=[]
