@@ -24,7 +24,7 @@ def seen(): return [x for a,e,_ in nodes() for x in (a or e,) if x]
 def options(): tap("خيارات المشغّل",6)
 tap("long.mp4"); time.sleep(7); pp(); print("paused",seen())
 adb("input keyevent 4"); time.sleep(2)
-tap("share1.mp4",long=True); b=find("share1.mp4"); adb(f"input tap 800 {b[1]-150}"); time.sleep(1.5); shot("picked"); tap("نقل للمجلد",4); time.sleep(4); shot("import"); tap("=ALLOW",6); time.sleep(.8); shot("import-done"); time.sleep(1); shot("import-done2")
+tap("share1.mp4",long=True); b=find("share1.mp4"); adb(f"input tap 800 {b[1]+120}"); time.sleep(1.5); shot("picked"); tap("نقل للمجلد",4); time.sleep(4); shot("import"); tap("=ALLOW",6); time.sleep(.8); shot("import-done"); time.sleep(1); shot("import-done2")
 g=gallery(); check("moved from inside","long.mp4" not in g and "share1.mp4" not in g and "stay.mp4" in g)
 tap("افتح المجلد"); time.sleep(1.5); shot("lock-art"); adb("input keyevent 4"); time.sleep(1); shot("lock-art2"); tap("افتح بالبصمة",4); time.sleep(1.5); adb("input text 1234"); adb("input keyevent 66"); time.sleep(.5); shot("unlocking"); time.sleep(2.5); shot("vault")
 tap("long.mp4"); time.sleep(4); pp(); tap("حفظ لقطة",6); time.sleep(3); pp(); adb("input keyevent 3"); time.sleep(2); shot("vault-home"); w=sh("adb shell dumpsys activity activities | grep -i 'mode=pinned'"); check("private video never floats",not w.strip())
