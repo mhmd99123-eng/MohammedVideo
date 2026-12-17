@@ -1820,6 +1820,8 @@ public class PlayerActivity extends Activity {
     if (video == null) return;
     foreground = true;
     openingOther = false;
+    // A finished video has no frame left to draw on a new surface; show its first one instead.
+    if (ended && prepared) seekTo(0);
     updatePip();
     enterFullscreen();
     if (prepared && wantsPlay) startPlayback();
