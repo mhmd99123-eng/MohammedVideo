@@ -351,9 +351,9 @@ final class PlayerFx extends View {
     else sun(c, x, rect.bottom - 25 * d, levelAlpha);
     paint.setStyle(Paint.Style.FILL);
     paint.setTextAlign(Paint.Align.CENTER);
-    paint.setTextSize(14 * d);
+    paint.setTextSize(13 * d);
     paint.setColor(alpha(0xffffffff, levelAlpha));
-    c.drawText(Math.round(levelTarget * 100) + "%", x, rect.top - 10 * d, paint);
+    c.drawText(Math.round(levelTarget * 100) + "%", x, rect.top + 25 * d, paint);
   }
 
   private void sun(Canvas c, float x, float y, float a) {
