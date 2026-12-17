@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
  namespace 'com.mohammed.video'
  compileSdk 35
- defaultConfig { applicationId 'com.mohammed.video'; minSdk 29; targetSdk 35; versionCode 7; versionName '1.5.0' }
+ defaultConfig { applicationId 'com.mohammed.video'; minSdk 29; targetSdk 35; versionCode 8; versionName '1.6.0' }
  signingConfigs {
   personal {
    // Stable key kept in this private repo so every CI build can update the installed app.

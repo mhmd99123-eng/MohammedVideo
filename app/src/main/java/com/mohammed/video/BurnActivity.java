@@ -94,6 +94,11 @@ public final class BurnActivity extends Activity {
       color.setSelection(b.getInt("color", 0));
       quality.setSelection(b.getInt("quality", 1));
       offset.setText(b.getString("offset", "0"));
+    } else if (getIntent().getStringExtra("srt") != null) {
+      // The subtitles already chosen in the player, with the timing set there.
+      loadFile(new File(getIntent().getStringExtra("srt")), "ترجمة المشغّل");
+      int ms = getIntent().getIntExtra("offset", 0);
+      if (ms != 0) offset.setText(String.valueOf(ms / 1000.0));
     }
   }
 

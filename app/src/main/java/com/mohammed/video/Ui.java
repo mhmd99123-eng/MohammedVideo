@@ -178,6 +178,41 @@ final class Ui {
     image.animate().alpha(1).setDuration(180);
   }
 
+  /** Where a view is on the screen, so the player can shrink back into it. */
+  static Rect bounds(View v) {
+    int[] at = new int[2];
+    v.getLocationOnScreen(at);
+    return new Rect(at[0], at[1], at[0] + v.getWidth(), at[1] + v.getHeight());
+  }
+
+  /** A soft pulse on an empty thumbnail until its picture arrives. */
+  static void waiting(View v, boolean on) {
+    Object old = v.getTag(R.id.waiting);
+    if (old != null) ((android.animation.Animator) old).cancel();
+    v.setTag(R.id.waiting, null);
+    v.getBackground().setAlpha(255);
+    if (!on) return;
+    android.animation.ObjectAnimator a =
+        android.animation.ObjectAnimator.ofInt(v.getBackground(), "alpha", 255, 130);
+    a.setDuration(700);
+    a.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+    a.setRepeatCount(6);
+    v.setTag(R.id.waiting, a);
+    a.start();
+  }
+
+  static void pop(View v) {
+    v.setScaleX(.5f);
+    v.setScaleY(.5f);
+    v.setAlpha(0);
+    v.animate()
+        .scaleX(1)
+        .scaleY(1)
+        .alpha(1)
+        .setDuration(260)
+        .setInterpolator(new android.view.animation.OvershootInterpolator(2));
+  }
+
   /** Opens a screen by growing it out of the tile that was tapped. */
   static android.os.Bundle growFrom(View tile) {
     return ActivityOptions.makeScaleUpAnimation(tile, 0, 0, tile.getWidth(), tile.getHeight())

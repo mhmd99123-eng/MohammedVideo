@@ -1,3 +1,4 @@
 <resources>
     <item name="player_toggle_playback" type="id"/>
+    <item name="waiting" type="id"/>
 </resources>

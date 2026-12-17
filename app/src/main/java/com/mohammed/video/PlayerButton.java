@@ -54,6 +54,12 @@ final class PlayerButton extends View {
     a.start();
   }
 
+  @Override
+  public void setEnabled(boolean enabled) {
+    super.setEnabled(enabled);
+    setAlpha(enabled ? 1 : .3f);
+  }
+
   void setHighContrast(boolean enabled) {
     highContrast = enabled;
     invalidate();
@@ -148,6 +154,94 @@ final class PlayerButton extends View {
         canvas.drawArc(-4, -10, 5, -1, 180, 180, false, paint);
         canvas.drawLine(-4, -5, -4, -1, paint);
         canvas.drawLine(0, 3, 0, 6, paint);
+      }
+      case "next", "prev" -> {
+        if (icon.equals("prev")) canvas.scale(-1, 1);
+        paint.setStyle(Paint.Style.FILL);
+        path.reset();
+        path.moveTo(-6, -7);
+        path.lineTo(4, 0);
+        path.lineTo(-6, 7);
+        path.close();
+        canvas.drawPath(path, paint);
+        canvas.drawRoundRect(5, -7, 7.2f, 7, 1, 1, paint);
+      }
+      case "camera" -> {
+        canvas.drawRoundRect(-10, -6, 10, 8, 3, 3, paint);
+        canvas.drawCircle(0, 1, 3.8f, paint);
+        canvas.drawLine(-4, -6, -2.5f, -9, paint);
+        canvas.drawLine(-2.5f, -9, 2.5f, -9, paint);
+        canvas.drawLine(2.5f, -9, 4, -6, paint);
+      }
+      case "cc", "burn" -> {
+        canvas.drawRoundRect(-10, -7, 10, 7, 3, 3, paint);
+        if (icon.equals("cc")) {
+          canvas.drawLine(-6, 0, -1, 0, paint);
+          canvas.drawLine(2, 0, 6, 0, paint);
+        }
+        canvas.drawLine(-6, 3.5f, 3, 3.5f, paint);
+        if (icon.equals("burn")) canvas.drawLine(-3, -2, 0, 1, paint);
+        if (icon.equals("burn")) canvas.drawLine(0, 1, 4, -4, paint);
+      }
+      case "speed" -> {
+        canvas.drawArc(-9, -8, 9, 10, 160, 220, false, paint);
+        canvas.drawLine(0, 1, 4.5f, -4, paint);
+      }
+      case "fit" -> {
+        for (int i = 0; i < 4; i++) {
+          canvas.save();
+          canvas.rotate(90 * i);
+          canvas.drawLine(-8, -8, -8, -3.5f, paint);
+          canvas.drawLine(-8, -8, -3.5f, -8, paint);
+          canvas.restore();
+        }
+      }
+      case "loop" -> {
+        canvas.drawArc(-9, -6, 9, 6, 190, 150, false, paint);
+        canvas.drawArc(-9, -6, 9, 6, 10, 150, false, paint);
+        canvas.drawLine(8.5f, -2, 9, -6.5f, paint);
+        canvas.drawLine(8.5f, -2, 4.5f, -2.5f, paint);
+        canvas.drawLine(-8.5f, 2, -9, 6.5f, paint);
+        canvas.drawLine(-8.5f, 2, -4.5f, 2.5f, paint);
+      }
+      case "pip" -> {
+        canvas.drawRoundRect(-10, -8, 10, 8, 2.5f, 2.5f, paint);
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawRoundRect(0, 0, 7.5f, 5.5f, 1.2f, 1.2f, paint);
+      }
+      case "lock" -> {
+        canvas.drawRoundRect(-7, -2, 7, 9, 2, 2, paint);
+        canvas.drawArc(-4.5f, -10, 4.5f, -1, 180, 180, false, paint);
+        canvas.drawLine(-4.5f, -5, -4.5f, -2, paint);
+        canvas.drawLine(4.5f, -5, 4.5f, -2, paint);
+      }
+      case "gear" -> {
+        canvas.drawCircle(0, 0, 3.2f, paint);
+        for (int i = 0; i < 8; i++) {
+          canvas.save();
+          canvas.rotate(45 * i);
+          canvas.drawLine(0, -6.5f, 0, -9, paint);
+          canvas.restore();
+        }
+        canvas.drawCircle(0, 0, 6.5f, paint);
+      }
+      case "file" -> {
+        canvas.drawLine(-6, -9, 2, -9, paint);
+        canvas.drawLine(2, -9, 7, -4, paint);
+        canvas.drawLine(7, -4, 7, 9, paint);
+        canvas.drawLine(7, 9, -6, 9, paint);
+        canvas.drawLine(-6, 9, -6, -9, paint);
+        canvas.drawLine(-2, 1, 3, 1, paint);
+        canvas.drawLine(-2, 5, 3, 5, paint);
+      }
+      case "close" -> {
+        canvas.drawLine(-5, -5, 5, 5, paint);
+        canvas.drawLine(5, -5, -5, 5, paint);
+      }
+      case "sort" -> {
+        canvas.drawLine(-8, -6, 8, -6, paint);
+        canvas.drawLine(-8, 0, 3, 0, paint);
+        canvas.drawLine(-8, 6, -2, 6, paint);
       }
       default -> {}
     }

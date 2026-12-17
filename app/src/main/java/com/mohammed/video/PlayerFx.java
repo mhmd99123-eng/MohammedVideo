@@ -24,7 +24,7 @@ final class PlayerFx extends View {
   private int sideDir, sideSeconds;
   private long sideStart, sideTap;
   private float sideAlpha, tapX, tapY, sideBump;
-  private boolean sideEdge;
+  private boolean sideEdge, sideSmall;
 
   // Swipe preview
   private boolean scrub;
@@ -40,6 +40,10 @@ final class PlayerFx extends View {
   // Play / pause pulse
   private long pulseStart = -1;
   private boolean pulsePlay;
+
+  // Saved frame: a flash, then the picture shrinks into the corner
+  private long shotStart = -1;
+  private Bitmap shot;
 
   // Hold to speed up
   private boolean hold;
@@ -60,11 +64,31 @@ final class PlayerFx extends View {
     // Nothing left to skip: say so instead of showing a number that is not true.
     sideEdge = seconds == 0;
     if (!chained) sideStart = now;
+    sideSmall = false;
     sideDir = dir;
     sideTap = now;
     sideBump = 1;
     tapX = x;
     tapY = y;
+    wake();
+  }
+
+  /** The same count, shown above the button that was pressed instead of over the whole side. */
+  void skipAt(int dir, int seconds, float x, float y) {
+    skip(dir, seconds, x, y);
+    sideSmall = true;
+    wake();
+  }
+
+  void flash() {
+    shot = null;
+    shotStart = SystemClock.uptimeMillis();
+    wake();
+  }
+
+  void shot(Bitmap frame) {
+    shot = frame;
+    shotStart = SystemClock.uptimeMillis() - 120;
     wake();
   }
 
@@ -147,7 +171,11 @@ final class PlayerFx extends View {
     holdAlpha = ease(holdAlpha, hold ? 1 : 0, dt, 70);
     boolean pulsing = pulseStart >= 0 && now - pulseStart < 480;
 
-    if (sideAlpha > 0) drawSide(c, now);
+    boolean shooting = shotStart >= 0 && now - shotStart < 1700;
+    if (shooting) drawShot(c, now - shotStart);
+    else shot = null;
+    if (sideAlpha > 0 && sideSmall) drawSmall(c);
+    else if (sideAlpha > 0) drawSide(c, now);
     if (scrubAlpha > 0) drawScrub(c, now);
     if (levelAlpha > 0) drawLevel(c);
     if (pulsing) drawPulse(c, (now - pulseStart) / 480f);
@@ -160,6 +188,7 @@ final class PlayerFx extends View {
         || levelShown
         || levelAlpha > 0
         || pulsing
+        || shooting
         || hold
         || holdAlpha > 0) postInvalidateOnAnimation();
     else last = 0;
@@ -199,6 +228,55 @@ final class PlayerFx extends View {
       c.drawText("ثانية", x, y + 39 * d, paint);
     }
     c.restore();
+  }
+
+  private void drawSmall(Canvas c) {
+    float y = tapY - 46 * d - 8 * d * sideAlpha, s = 1 + .2f * sideBump;
+    String text =
+        sideSeconds == 0
+            ? (sideDir > 0 ? "النهاية" : "البداية")
+            : (sideDir > 0 ? "+" : "−") + sideSeconds;
+    c.save();
+    c.scale(s, s, tapX, y);
+    paint.setTextSize(18 * d);
+    paint.setTextAlign(Paint.Align.CENTER);
+    float half = paint.measureText(text) / 2 + 14 * d;
+    rect.set(tapX - half, y - 17 * d, tapX + half, y + 17 * d);
+    paint.setStyle(Paint.Style.FILL);
+    paint.setColor(alpha(0xe63d8bff, sideAlpha));
+    c.drawRoundRect(rect, 17 * d, 17 * d, paint);
+    paint.setColor(alpha(0xffffffff, sideAlpha));
+    c.drawText(text, tapX, y + 6.5f * d, paint);
+    c.restore();
+  }
+
+  private void drawShot(Canvas c, long t) {
+    paint.setStyle(Paint.Style.FILL);
+    float flash = Math.max(0, 1 - t / 260f);
+    if (flash > 0) {
+      paint.setColor(alpha(0xccffffff, flash));
+      c.drawRect(picture, paint);
+    }
+    if (shot == null) return;
+    float p = Math.min(1, t / 420f), e = 1 - (1 - p) * (1 - p) * (1 - p);
+    float out = t < 1350 ? 0 : (t - 1350) / 350f;
+    float w = Math.min(120 * d, getWidth() * .3f), h = w * shot.getHeight() / shot.getWidth();
+    if (h > 130 * d) {
+      w *= 130 * d / h;
+      h = 130 * d;
+    }
+    float l = 18 * d, b = getHeight() - 96 * d;
+    rect.set(
+        picture.left + (l - picture.left) * e - out * (w + 40 * d),
+        picture.top + (b - h - picture.top) * e,
+        picture.right + (l + w - picture.right) * e - out * (w + 40 * d),
+        picture.bottom + (b - picture.bottom) * e);
+    paint.setColor(0xffffffff);
+    float edge = 2.5f * d * e;
+    c.drawRoundRect(
+        rect.left - edge, rect.top - edge, rect.right + edge, rect.bottom + edge, 4 * d, 4 * d, paint);
+    paint.setFilterBitmap(true);
+    c.drawBitmap(shot, null, rect, paint);
   }
 
   /** Three arrows lighting up one after another in the direction of travel. */
