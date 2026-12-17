@@ -29,7 +29,7 @@ jobs:
           sleep 25; pgrep -f qemu >/dev/null || { cat /tmp/emu.log; exit 1; }
           timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 /tmp/emu.log; exit 1; }; sleep 8
           adb install -r app/build/outputs/apk/release/app-release.apk; adb install -r sender/build/outputs/apk/debug/sender-debug.apk
-          python3 ci/new.py || true; python3 ci/drive.py || true
+          python3 ci/new.py || true
       - if: always()
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |

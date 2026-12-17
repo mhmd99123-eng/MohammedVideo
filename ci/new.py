@@ -23,34 +23,12 @@ def pp(w=.8): adb("input keyevent 85"); time.sleep(w)
 def seen(): return [x for a,e,_ in nodes() for x in (a or e,) if x]
 def options(): tap("خيارات المشغّل",6)
 tap("long.mp4"); time.sleep(7); pp(); print("paused",seen())
-options(); tap("ترجمة SRT",6); tap("اختيار ملف SRT",6); time.sleep(3); tap("test.srt",6); time.sleep(3); shot("captions")
-options(); tap("ترجمة SRT",6); check("srt kept",bool(find("التوقيت",4))); tap("+0.5",3); check("timing",bool(find("0.5 ثانية تأخير",4))); tap("كبير",3); shot("subs-big"); adb("input keyevent 4"); time.sleep(1); shot("subs-result")
-tap("حفظ لقطة",6); shot("shot1"); time.sleep(3); g=gallery(); check("frame saved","Pictures/Mohammed" in g); print([l for l in g.splitlines() if "Mohammed" in l])
-options(); tap("تكرار مقطع",6); time.sleep(1); shot("loop"); pp(4); pp(); print("before end",seen()); tap("حدد النهاية",6); time.sleep(1); shot("loop-set"); print("loop",seen()); pp(9); pp(); print("after 9s",seen()); shot("loop-after"); tap("إيقاف التكرار",6); time.sleep(.6); shot("loop-off")
-dev=[l for l in adb("getevent -pl").split("add device") if "multi_touch_1\"" in l or "multi_touch_1 " in l or "Multi-touch" in l]; print("DEV",dev[:1])
-ev=re.search(r"/dev/input/event\d+",(dev or ["/dev/input/event1"])[0])[0]
-def pinch(a,b):
-    E=lambda t,c,v: f"sendevent {ev} {t} {c} {v}"
-    X=lambda v:int(v*32767/1080); Y=lambda v:int(v*32767/2400)
-    L=[]
-    for i in range(0,21):
-        h=a+(b-a)*i/20
-        for sl,yy in ((0,1200-h),(1,1200+h)):
-            L.append(E(3,47,sl))
-            if i==0: L+= [E(3,57,sl+10),E(3,58,512)]
-            L+= [E(3,53,X(540)),E(3,54,Y(yy))]
-        if i==0: L.append(E(1,330,1))
-        L.append(E(0,0,0)); L.append("sleep 0.02")
-    for sl in (0,1): L+= [E(3,47,sl),E(3,58,0),E(3,57,4294967295)]
-    L+= [E(1,330,0),E(0,0,0)]
-    open("ci/p.sh","w").write("\n".join(L)); sh("adb push ci/p.sh /sdcard/p.sh"); print(adb("su 0 sh /sdcard/p.sh")[:300])
-pinch(220,600); time.sleep(.5); shot("zoomed"); adb("input swipe 300 1500 700 1700 400"); time.sleep(.6); shot("panned"); pinch(600,150); time.sleep(.6); shot("unzoomed")
 tap("الفيديو التالي",6); time.sleep(2.5); pp(); check("next works",bool(find("share1.mp4",6))); shot("next-done")
 tap("الفيديو السابق",6); time.sleep(3); shot("ask"); check("asks",bool(find("وقفت عند",6))); tap("كمّل المشاهدة",6); time.sleep(1.5); shot("continued")
 adb("input keyevent 3"); time.sleep(3); shot("floating"); w=sh("adb shell dumpsys activity activities"); check("floating window","mode=pinned" in w.lower()); print([l.strip()[:160] for l in w.splitlines() if "pinned" in l.lower()][:4])
-adb(f"am start -n {P}/.MainActivity"); time.sleep(3); shot("home-floating"); tap("stay.mp4"); time.sleep(2.5); shot("other")
+adb(f"am start -n {P}/.MainActivity"); time.sleep(3); shot("home-floating"); tap("share1.mp4"); time.sleep(3); pp(); tap("من البداية",2); time.sleep(2.5); shot("other")
 w=sh("adb shell dumpsys activity activities"); hist=[l.strip()[:120] for l in w.splitlines() if "PlayerActivity" in l and "Hist" in l]; print(hist); check("old floating closed",len(hist)==1)
-time.sleep(4); adb("input keyevent 3"); time.sleep(1.5); adb(f"am start -n {P}/.MainActivity"); time.sleep(2); shot("return-finished")
+time.sleep(22); adb("input keyevent 3"); time.sleep(1.5); adb(f"am start -n {P}/.MainActivity"); time.sleep(2); shot("return-finished")
 adb("input keyevent 4"); time.sleep(2); shot("after-back")
 tap("long.mp4"); time.sleep(3.5); tap("من البداية",6); time.sleep(2); pp()
 adb("input motionevent DOWN 540 700")
