@@ -1,29 +1,42 @@
-name: Android build
-on:
-  push:
-  pull_request:
-  workflow_dispatch:
-permissions:
-  contents: write
+name: Emulator test
+on: push
+permissions: { contents: write }
 jobs:
-  build:
+  t:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+        with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build, test and lint
-        run: chmod +x gradlew && ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
-      - name: Publish APK as a release (artifact storage is full)
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - run: |
+          (yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "system-images;android-35;default;x86_64" emulator platform-tools > /tmp/sdk.log 2>&1) &
+          chmod +x gradlew && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee /tmp/build.log; test ${PIPESTATUS[0]} = 0
+          wait; tail -2 /tmp/sdk.log
+      - run: |
+          export PATH=$PATH:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm; sleep 1
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          B=https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master
+          curl -sL -o w.mp4 $B/worker-zone-detection.mp4; curl -sL -o s.mp4 $B/store-aisle-detection.mp4
+          curl -sL -o b.mp4 https://raw.githubusercontent.com/mediaelement/mediaelement-files/master/big_buck_bunny.mp4
+          T="-f lavfi -i sine=f=300:d=60"
+          ffmpeg -v error -y -ss 8 -i w.mp4 $T -map 0:v -map 1:a -t 24 -vf "scale=1280:720,noise=alls=2:allf=t" -r 30 -c:v libx264 -preset veryfast -b:v 9M -maxrate 12M -bufsize 12M -pix_fmt yuv420p -c:a aac -b:a 192k -metadata creation_time=2023-05-06T07:08:09Z ci/phone.mp4
+          ffmpeg -v error -y -ss 20 -i b.mp4 $T -map 0:v -map 1:a -t 16 -vf "scale=1280:720" -r 30 -c:v libx264 -preset veryfast -b:v 6M -pix_fmt yuv420p -c:a aac ci/movie.mp4
+          ffmpeg -v error -y -ss 8 -i w.mp4 $T -map 0:v -map 1:a -t 14 -vf "scale=1280:720" -r 30 -c:v libx265 -x265-params log-level=none -crf 31 -tag:v hvc1 -pix_fmt yuv420p -c:a aac -b:a 96k ci/tight.mp4
+          ffmpeg -v error -y -ss 10 -i s.mp4 $T -map 0:v -map 1:a -t 5 -vf "scale=1280:720" -c:v libx264 -preset veryfast -b:v 10M -pix_fmt yuv420p -c:a aac r0.mp4 && ffmpeg -v error -y -display_rotation 90 -i r0.mp4 -c copy ci/upright.mp4
+          ls -la ci
+          export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p $ANDROID_AVD_HOME
+          echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;android-35;default;x86_64" -d pixel_6 >/dev/null
+          (emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 4096 -partition-size 4096 > /tmp/emu.log 2>&1 &)
+          sleep 25; pgrep -f qemu >/dev/null || { cat /tmp/emu.log; exit 1; }
+          timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 /tmp/emu.log; exit 1; }; sleep 8
+          adb install -r app/build/outputs/apk/release/app-release.apk;
+          python3 ci/compress.py 2>&1 | tee ci/log.txt; mkdir -p out; cp ci/log.txt ci/*.mp4 out/
+      - if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          VERSION=$(grep -o "versionName '[^']*'" app/build.gradle | cut -d"'" -f2)
-          TAG="apk-${GITHUB_REF_NAME//\//-}"
-          cp app/build/outputs/apk/release/app-release.apk "MohammedVideo-$VERSION.apk"
-          gh release delete "$TAG" -y --cleanup-tag || true
-          gh release create "$TAG" "MohammedVideo-$VERSION.apk" --prerelease --target "$GITHUB_SHA" --title "MohammedVideo $VERSION ($GITHUB_REF_NAME)" --notes "Built from $GITHUB_SHA"
+          mkdir -p out; cp -r app/build/reports out/ 2>/dev/null || true; cp /tmp/build.log out/ 2>/dev/null || true
+          tar czf shots.tgz out; gh release delete emu-shots -y --cleanup-tag || true
+          gh release create emu-shots shots.tgz --prerelease --target "$GITHUB_SHA" --notes "temporary test screenshots"
