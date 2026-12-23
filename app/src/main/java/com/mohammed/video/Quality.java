@@ -18,11 +18,11 @@ final class Quality {
     }
   }
 
-  /** Looks the same as the original. Measured against VMAF: about 95 on ordinary footage. */
-  static final double SAME = 19.5;
+  /** Looks the same as the original. Measured against VMAF: 94–97 on most footage. */
+  static final double SAME = 20.5;
 
   /** Slightly softer if you compare the two side by side. */
-  static final double SMALLER = 17;
+  static final double SMALLER = 18;
 
   private Quality() {}
 
@@ -88,7 +88,7 @@ final class Quality {
     return near.asked * Math.pow(2, octaves);
   }
 
-  /** 0–1, the way people read it: 19.5 dB is 98.9% alike. */
+  /** 0–1, the way people read it: 20.5 dB is 99.1% alike. */
   static double alike(double decibels) {
     return 1 - Math.pow(10, -decibels / 10);
   }
