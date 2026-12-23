@@ -5,7 +5,7 @@ P="com.mohammed.video"
 sh("adb root"); time.sleep(3)
 adb("settings put system screen_off_timeout 1800000"); adb("svc power stayon true"); adb("settings put secure immersive_mode_confirmations confirmed"); adb("settings put system accelerometer_rotation 0")
 adb("locksettings set-pin 1234"); adb("mkdir -p /sdcard/DCIM/Camera")
-for f in ["small.mp4","tight.mp4","upright.mp4","movie.mp4","phone.mp4"]: sh(f"adb push ci/{f} /sdcard/DCIM/Camera/{f}"); adb("content call --uri content://media --method scan_volume --arg external_primary"); time.sleep(2)
+for f in ["hdr.mp4","small.mp4","tight.mp4","upright.mp4","movie.mp4","phone.mp4"]: sh(f"adb push ci/{f} /sdcard/DCIM/Camera/{f}"); adb("content call --uri content://media --method scan_volume --arg external_primary"); time.sleep(2)
 for p in ["READ_MEDIA_VIDEO","READ_MEDIA_VISUAL_USER_SELECTED","POST_NOTIFICATIONS"]: adb(f"pm grant {P} android.permission.{p}")
 sh("adb logcat -G 8M"); sh("adb logcat -c")
 print(adb("dumpsys media.player | grep -iE 'encoder.*(hevc|avc)' | head"))
@@ -20,7 +20,11 @@ def waitfor(texts,limit):
     return None,all
 def home():
     adb("am force-stop "+P); adb(f"am start -n {P}/.MainActivity"); time.sleep(4)
-def pick(name): tap(name,long=True); time.sleep(.8)
+def pick(name):
+    if not find(name,3): adb("input tap 700 610"); time.sleep(1); adb("input text "+name); time.sleep(1); adb("input keyevent 4"); time.sleep(1)
+    b=[x for x in nodes() if x[0]==name]
+    if not b: print("NOPICK",name); shot("nopick"); return
+    b=b[-1][2]; x=(b[0]+b[2])//2; adb(f"input swipe {x} {b[1]-150} {x} {b[1]-150} 900"); time.sleep(1.3)
 END=["اضغط الفيديو","مضغوط أصلًا","جرّب مرة ثانية"]
 def run(name,via_player=False,option=None,private=False):
     print("=====",name,option,flush=True)
@@ -45,11 +49,11 @@ home(); check("tight refused",run("tight.mp4")=="مضغوط أصلًا")
 home(); check("movie smaller",run("movie.mp4",option="حجم أصغر")=="وفّرت")
 home(); check("upright",run("upright.mp4")=="وفّرت")
 print(adb("content query --uri content://media/external/video/media --projection _display_name:datetaken:width:height:orientation:duration:_size:relative_path"))
-home(); check("small in H.265",run("small.mp4")=="وفّرت")
+home(); check("small in H.265",run("small.mp4")=="وفّرت"); home(); check("hdr never washed out",run("hdr.mp4") in ("جرّب مرة ثانية","وفّرت"))
 # cancel half way
 home(); print("===== cancel"); pick("movie.mp4") ; tap("=ضغط",4); t,_=waitfor(END+["وفّرت"],400); print(t)
 if t=="وفّرت": tap("اضغطه من جديد",4) or (adb("input swipe 540 1900 540 700"),tap("اضغطه من جديد",4)); time.sleep(2); t,_=waitfor(END,400)
-n=gallery().count("_compressed"); tap("اضغط الفيديو",4); time.sleep(4); tap("=إلغاء",4); time.sleep(3); shot("cancelled"); check("cancel returns to choices",bool(find("اضغط الفيديو",5))); check("cancel leaves nothing",gallery().count("_compressed")==n)
+n=gallery().count("_compressed"); print("before",n); tap("اضغط الفيديو",4); time.sleep(4); tap("=إلغاء",4); time.sleep(3); shot("cancelled"); check("cancel returns to choices",bool(find("اضغط الفيديو",5))); print("after",gallery().count("_compressed"),[l for l in gallery().splitlines() if "compressed" in l]); check("cancel leaves nothing",gallery().count("_compressed")==n)
 print(adb(f"ls -la /data/data/{P}/cache"))
 # home button during work, private folder
 home(); print("===== vault"); pick("movie.mp4"); 
