@@ -235,14 +235,13 @@ final class PlayerButton extends View {
         canvas.drawLine(-2, 5, 3, 5, paint);
       }
       case "compress" -> {
-        // Two arrows pressing a line from above and below.
-        canvas.drawLine(5, 12, 19, 12, paint);
-        canvas.drawLine(12, 2.5f, 12, 8.5f, paint);
-        canvas.drawLine(9, 6, 12, 9, paint);
-        canvas.drawLine(15, 6, 12, 9, paint);
-        canvas.drawLine(12, 21.5f, 12, 15.5f, paint);
-        canvas.drawLine(9, 18, 12, 15, paint);
-        canvas.drawLine(15, 18, 12, 15, paint);
+        // Two arrows pressing on a line from above and below.
+        canvas.drawLine(-7, 0, 7, 0, paint);
+        for (int side = -1; side <= 1; side += 2) {
+          canvas.drawLine(0, side * 9, 0, side * 3, paint);
+          canvas.drawLine(-2.6f, side * 5.6f, 0, side * 3, paint);
+          canvas.drawLine(2.6f, side * 5.6f, 0, side * 3, paint);
+        }
       }
       case "close" -> {
         canvas.drawLine(-5, -5, 5, 5, paint);

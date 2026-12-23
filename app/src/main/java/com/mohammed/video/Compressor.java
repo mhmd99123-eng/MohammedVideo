@@ -206,10 +206,17 @@ final class Compressor {
 
   // ---- Encoding ----
 
-  static boolean canEncode(String mime) {
+  /** Whether this phone can encode this size; Media3 would otherwise quietly shrink the picture. */
+  private static boolean canEncode(String mime, MediaInfo v) {
     for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
       if (i.isEncoder())
-        for (String t : i.getSupportedTypes()) if (t.equalsIgnoreCase(mime)) return true;
+        for (String t : i.getSupportedTypes())
+          if (t.equalsIgnoreCase(mime)) {
+            MediaCodecInfo.VideoCapabilities can = i.getCapabilitiesForType(t).getVideoCapabilities();
+            // Media3 encodes upright videos lying down, with a note to turn them back.
+            int w = Math.max(v.width, v.height) & ~1, h = Math.min(v.width, v.height) & ~1;
+            if (can != null && can.isSizeSupported(w, h)) return true;
+          }
     return false;
   }
 
@@ -490,7 +497,9 @@ final class Compressor {
     Plan plan = new Plan();
     Source s = plan.source = probe(context, uri);
     progress.at(.05f);
-    plan.mime = canEncode(MimeTypes.VIDEO_H265) ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264;
+    plan.mime =
+        canEncode(MimeTypes.VIDEO_H265, s.info) ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264;
+    if (s.hdr() && plan.mime.equals(MimeTypes.VIDEO_H264)) throw new ColorChanged();
     List<long[]> parts = parts(s);
     progress.at(.15f);
     ArrayList<Pair> pairs = new ArrayList<>();

@@ -166,7 +166,7 @@ public final class CompressService extends Service {
       // Written once to the app's own space, checked, then copied to its final place.
       if (getCacheDir().getUsableSpace() < expected * 2 + 200_000_000L)
         throw new Exception(
-            "المساحة ما تكفي. فضّي حوالي " + Vault.size(expected * 2 + 200_000_000L) + " وجرّب مرة ثانية");
+            "المساحة ما تكفي. فضّي حوالي " + CompressActivity.size(expected * 2 + 200_000_000L) + " وجرّب مرة ثانية");
       for (File old : Objects.requireNonNull(getCacheDir().listFiles()))
         if (old.getName().startsWith("compress-")) old.delete();
       temp = new File(getCacheDir(), "compress-" + UUID.randomUUID() + ".mp4");
@@ -268,7 +268,7 @@ public final class CompressService extends Service {
           .putLong("after", temp.length())
           .putFloat("alike", (float) Quality.alike(score))
           .commit();
-      String saved = Vault.size(s.size) + " ← " + Vault.size(temp.length());
+      String saved = CompressActivity.size(s.size) + " ← " + CompressActivity.size(temp.length());
       main.post(
           () -> {
             finishWork();

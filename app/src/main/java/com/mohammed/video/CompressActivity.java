@@ -139,7 +139,7 @@ public final class CompressActivity extends Activity {
                   () -> {
                     if (destroyed) return;
                     if (b != null) Ui.fadeIn(image, b);
-                    if (line != null) details.setText("\u200f" + line);
+                    if (line != null) details.setText(ltr(line));
                   });
             });
   }
@@ -293,7 +293,7 @@ public final class CompressActivity extends Activity {
     words.addView(Ui.text(this, note, 13, Ui.MUTED));
     card.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
     LinearLayout numbers = Ui.column(this);
-    TextView size = Ui.text(this, "≈ " + Vault.size(c.bytes), 18, Ui.TEXT);
+    TextView size = Ui.text(this, ltr("≈ " + Vault.size(c.bytes)), 18, Ui.TEXT);
     Ui.bold(size);
     numbers.addView(size);
     numbers.addView(
@@ -317,6 +317,15 @@ public final class CompressActivity extends Activity {
       cards.get(i).setBackground(g);
       cards.get(i).setSelected(i == index);
     }
+  }
+
+  /** Keeps "430 MB" in that order inside Arabic text. */
+  static String ltr(String s) {
+    return "\u2066" + s + "\u2069";
+  }
+
+  static String size(long bytes) {
+    return ltr(Vault.size(bytes));
   }
 
   private static int saved(long before, long after) {
@@ -423,7 +432,7 @@ public final class CompressActivity extends Activity {
     long before = p.getLong("before", 1), after = p.getLong("after", 1);
     boolean deleted = p.getBoolean("deleted", false);
     swap("done");
-    TextView t = line("وفّرت " + Vault.size(before - after), 26, Ui.TEXT);
+    TextView t = line("وفّرت " + size(before - after), 26, Ui.TEXT);
     Ui.bold(t);
     amount("الأصل", before, before, 0xff5b6573);
     amount("المضغوط", after, before, Ui.ACCENT);
@@ -454,7 +463,7 @@ public final class CompressActivity extends Activity {
     track.addView(fill, new LinearLayout.LayoutParams(0, dp(14), part));
     track.addView(new View(this), new LinearLayout.LayoutParams(0, dp(14), 1 - part));
     row.addView(track, new LinearLayout.LayoutParams(0, -2, 1));
-    TextView size = Ui.text(this, Vault.size(bytes), 14, Ui.TEXT);
+    TextView size = Ui.text(this, size(bytes), 14, Ui.TEXT);
     size.setGravity(Gravity.END);
     row.addView(size, new LinearLayout.LayoutParams(dp(78), -2));
     row.setPadding(dp(2), dp(7), dp(2), dp(7));
