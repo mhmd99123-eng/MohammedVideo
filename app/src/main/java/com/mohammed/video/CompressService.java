@@ -34,6 +34,7 @@ public final class CompressService extends Service {
   private volatile String stage = "";
   private volatile int progress;
   private long startedAt;
+  private boolean retried;
 
   static SharedPreferences state(Context c) {
     return c.getSharedPreferences("compress_result", 0);
@@ -142,6 +143,7 @@ public final class CompressService extends Service {
     active = this;
     busy = true;
     cancelled.set(false);
+    retried = false;
     stage = "جارٍ تجهيز الفيديو…";
     startForeground(
         WORKING,
@@ -188,7 +190,7 @@ public final class CompressService extends Service {
                         @Override
                         public void onCompleted(Composition c, ExportResult r) {
                           encoding = false;
-                          if (busy && !cancelled.get()) worker.execute(() -> publish(s));
+                          if (busy && !cancelled.get()) worker.execute(() -> publish(s, mime, bitrate, expected));
                         }
 
                         @Override
@@ -239,7 +241,7 @@ public final class CompressService extends Service {
     if (cancelled.get()) throw new CancellationException();
   }
 
-  private void publish(Compressor.Source s) {
+  private void publish(Compressor.Source s, String mime, int bitrate, long expected) {
     try {
       check();
       update("نقارن الصورة بالأصل…", 96);
@@ -278,6 +280,16 @@ public final class CompressService extends Service {
             finishWork();
             post(FINISHED, notification("تم الضغط: " + saved, 0));
           });
+    } catch (Compressor.Blurred e) {
+      long more = (long) (expected * 1.5);
+      if (retried || cancelled.get() || more > s.size * .9) {
+        main.post(() -> fail(e.getMessage()));
+        return;
+      }
+      retried = true;
+      temp.delete();
+      update("نعيده بجودة أعلى عشان لقطات صعبة…", 0);
+      prepare(mime, (int) Math.min(120_000_000L, bitrate * 3L / 2), more);
     } catch (Exception e) {
       Log.w(Compressor.TAG, "publish", e);
       main.post(

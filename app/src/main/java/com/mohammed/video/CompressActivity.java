@@ -271,6 +271,8 @@ public final class CompressActivity extends Activity {
     ArrayList<LinearLayout> cards = new ArrayList<>();
     if (plan.same == null)
       line("ما نقدر نصغّره كثير بنفس الجودة. هذا الخيار المتاح:", 14, Ui.MUTED);
+    else if (plan.close)
+      card(cards, "أقرب شي للأصل", "الفرق صعب تلاحظه", plan.same);
     else card(cards, "نفس الجودة", "ما تلاحظ فرق عن الأصل", plan.same);
     if (plan.smaller != null)
       card(cards, "حجم أصغر", "فرق بسيط ممكن يبان لو دققت", plan.smaller);

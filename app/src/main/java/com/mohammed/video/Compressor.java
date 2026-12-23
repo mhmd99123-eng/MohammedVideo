@@ -43,6 +43,11 @@ final class Compressor {
   /** The average red, green or blue may differ by this much (of 255) before we call it changed. */
   private static final double COLOR_LIMIT = 6;
 
+  /** How many places of the finished video are compared, and the least any of them may reach. */
+  private static final int PLACES = 16;
+
+  private static final double WORST = 12.5;
+
   static final class Source {
     Uri uri;
     MediaInfo info;
@@ -78,6 +83,9 @@ final class Compressor {
 
   /** Either may be null: this video would not get noticeably smaller that way. */
   static final class Plan {
+    /** True when {@link #same} is only very close, because fully the same would save nothing. */
+    boolean close;
+
     Source source;
     String mime;
     Choice same, smaller;
@@ -400,7 +408,7 @@ final class Compressor {
    * How close the copy is. The copy can start a frame early or late, so the first call finds the
    * offset of each group and {@code offsets} keeps it.
    */
-  private static double compare(
+  private static double[] compare(
       Context c, Uri copy, List<Pair> pairs, Map<Integer, Integer> offsets, AtomicBoolean stop)
       throws Exception {
     MediaMetadataRetriever r = new MediaMetadataRetriever();
@@ -432,7 +440,7 @@ final class Compressor {
         for (int i = 0; i < out.length; i++)
           if (g.getValue()[i] != null) out[i] = g.getValue()[i][best];
       }
-      return Quality.score(out);
+      return out;
     } finally {
       r.release();
     }
@@ -448,20 +456,40 @@ final class Compressor {
     ArrayList<Pair> pairs = new ArrayList<>();
     try {
       r.setDataSource(c, s.uri);
-      double[] places = {.06, .3, .55, .78, .94};
-      for (int i = 0; i < places.length; i++) {
-        long at = (long) (s.info.duration * 1000 * places[i]);
+      for (int i = 0; i < PLACES; i++) {
+        if (stop.get()) throw new CancellationException();
+        long at = (long) (s.info.duration * 1000 * (i + .3) / PLACES);
         Frames near = frames(c, s.uri, Math.max(0, at - 200_000), at + 200_000);
         if (near.times.length == 0) continue;
         long t = near.times[near.near(at)];
-        pairs.add(new Pair(picture(r, t), t, i));
+        pairs.add(new Pair(picture(r, t), t, 0));
       }
     } finally {
       r.release();
     }
     if (pairs.isEmpty()) throw new Exception("تعذّر فحص الصورة");
     checkColor(c, s, Uri.fromFile(copy));
-    return compare(c, Uri.fromFile(copy), pairs, new HashMap<>(), stop);
+    // The first few find the offset; the rest use it.
+    HashMap<Integer, Integer> offsets = new HashMap<>();
+    int first = Math.min(3, pairs.size());
+    double[] a = compare(c, Uri.fromFile(copy), pairs.subList(0, first), offsets, stop);
+    double[] b =
+        first == pairs.size()
+            ? new double[0]
+            : compare(c, Uri.fromFile(copy), pairs.subList(first, pairs.size()), offsets, stop);
+    double[] all = Arrays.copyOf(a, a.length + b.length);
+    System.arraycopy(b, 0, all, a.length, b.length);
+    double worst = Quality.decibels(Arrays.stream(all).min().getAsDouble());
+    Log.i(TAG, "worst picture " + worst + " of " + all.length);
+    if (worst < WORST) throw new Blurred();
+    return Quality.score(all);
+  }
+
+  /** Part of the copy came out visibly broken up; more bits usually cure it. */
+  static final class Blurred extends Exception {
+    Blurred() {
+      super("طلعت بعض اللقطات مشوّشة على هذا الجوال، فما حفظنا النسخة");
+    }
   }
 
   /** HDR must come out as HDR: a phone that cannot do it would quietly wash the colours out. */
@@ -544,6 +572,7 @@ final class Compressor {
     double lower = Math.max(low, Math.min(high, Quality.bitrateFor(Quality.SMALLER, points)));
     points.add(test(plan, parts, seconds, lower, pairs, offsets));
     plan.smaller = choice(s, points, Quality.SMALLER, low, high);
+    if (plan.same == null) plan.close = (plan.same = close(s, points, low, high)) != null;
     if (plan.same != null && plan.smaller != null && plan.smaller.bytes > plan.same.bytes * .92)
       plan.smaller = null;
     progress.at(1);
@@ -565,7 +594,7 @@ final class Compressor {
       Uri copy = Uri.fromFile(out);
       checkColor(context, plan.source, copy);
       double actual = frames(context, copy, 0, Long.MAX_VALUE / 2).bytes * 8000.0 / ms;
-      double score = compare(context, copy, pairs, offsets, cancelled);
+      double score = Quality.score(compare(context, copy, pairs, offsets, cancelled));
       Log.i(
           TAG,
           String.format(
@@ -579,6 +608,18 @@ final class Compressor {
     } finally {
       out.delete();
     }
+  }
+
+  /**
+   * Fine grain makes the last bit of closeness very expensive. Then a third off the size, if that
+   * still looks clearly better than the small choice, is what is worth offering.
+   */
+  private static Choice close(Source s, List<Quality.Point> points, double low, double high) {
+    for (double target = Quality.SAME - .4; target >= Quality.SMALLER + .8; target -= .2) {
+      Choice c = choice(s, points, target, low, high);
+      if (c != null && c.bytes <= s.size * .68) return c;
+    }
+    return null;
   }
 
   private static Choice choice(
