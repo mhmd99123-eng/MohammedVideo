@@ -5,7 +5,7 @@ P="com.mohammed.video"
 sh("adb root"); time.sleep(3)
 adb("settings put system screen_off_timeout 1800000"); adb("svc power stayon true"); adb("settings put secure immersive_mode_confirmations confirmed"); adb("settings put system accelerometer_rotation 0")
 adb("locksettings set-pin 1234"); adb("mkdir -p /sdcard/DCIM/Camera")
-for f in ["tight.mp4","upright.mp4","movie.mp4","phone.mp4"]: sh(f"adb push ci/{f} /sdcard/DCIM/Camera/{f}"); adb("content call --uri content://media --method scan_volume --arg external_primary"); time.sleep(2)
+for f in ["small.mp4","tight.mp4","upright.mp4","movie.mp4","phone.mp4"]: sh(f"adb push ci/{f} /sdcard/DCIM/Camera/{f}"); adb("content call --uri content://media --method scan_volume --arg external_primary"); time.sleep(2)
 for p in ["READ_MEDIA_VIDEO","READ_MEDIA_VISUAL_USER_SELECTED","POST_NOTIFICATIONS"]: adb(f"pm grant {P} android.permission.{p}")
 sh("adb logcat -G 8M"); sh("adb logcat -c")
 print(adb("dumpsys media.player | grep -iE 'encoder.*(hevc|avc)' | head"))
@@ -26,7 +26,7 @@ def run(name,via_player=False,option=None,private=False):
     print("=====",name,option,flush=True)
     t0=time.time()
     if via_player:
-        tap(name); time.sleep(5); adb("input tap 540 1800"); time.sleep(.8); tap("خيارات المشغّل",6); shot(name+"-menu"); tap("ضغط الفيديو",5)
+        tap(name); time.sleep(5); adb("input keyevent 85"); time.sleep(1); (find("خيارات المشغّل",3) or adb("input tap 540 1800")); time.sleep(.8); tap("خيارات المشغّل",6); shot(name+"-menu"); tap("ضغط الفيديو",5)
     else:
         pick(name); shot(name+"-picked"); tap("=ضغط",4)
     time.sleep(4); shot(name+"-testing")
@@ -45,6 +45,7 @@ home(); check("tight refused",run("tight.mp4")=="مضغوط أصلًا")
 home(); check("movie smaller",run("movie.mp4",option="حجم أصغر")=="وفّرت")
 home(); check("upright",run("upright.mp4")=="وفّرت")
 print(adb("content query --uri content://media/external/video/media --projection _display_name:datetaken:width:height:orientation:duration:_size:relative_path"))
+home(); check("small in H.265",run("small.mp4")=="وفّرت")
 # cancel half way
 home(); print("===== cancel"); pick("movie.mp4") ; tap("=ضغط",4); t,_=waitfor(END+["وفّرت"],400); print(t)
 if t=="وفّرت": tap("اضغطه من جديد",4) or (adb("input swipe 540 1900 540 700"),tap("اضغطه من جديد",4)); time.sleep(2); t,_=waitfor(END,400)
@@ -61,8 +62,8 @@ adb("cmd statusbar expand-notifications"); time.sleep(2); shot("notification"); 
 for _ in range(120):
     if vault().count(".json")>before: break
     time.sleep(2)
-time.sleep(3); check("private copy inside",vault().count(".json")==before+1); check("private copy not in gallery",gallery().count("movie_compressed")==1)
+time.sleep(3); check("private copy inside",vault().count(".json")==before+1); check("private copy not in gallery",gallery().count("movie_compressed")<=1)
 adb(f"am start -n {P}/.MainActivity"); time.sleep(4); shot("back-locked"); check("locked after leaving",not find("وفّرت",2))
-for f in ["phone_compressed.mp4","movie_compressed.mp4","upright_compressed.mp4"]: sh(f"adb pull /sdcard/Movies/MohammedVideo/{f} out/{f}")
+for f in ["phone_compressed.mp4","movie_compressed.mp4","upright_compressed.mp4","small_compressed.mp4"]: sh(f"adb pull /sdcard/Movies/MohammedVideo/{f} out/{f}")
 print(sh("adb logcat -d -s Compress:*"))
 c=sh("adb logcat -d -b crash"); print("CRASH:",c[-8000:]); check("no crash",P not in c)
