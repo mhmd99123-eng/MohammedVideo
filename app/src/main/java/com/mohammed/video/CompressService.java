@@ -88,7 +88,8 @@ public final class CompressService extends Service {
             ? new Intent(this, VaultActivity.class)
             : new Intent(this, CompressActivity.class).setData(source).putExtra("name", name);
     open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-    return new Notification.Builder(this, "compress")
+    Notification.Builder b =
+        new Notification.Builder(this, "compress")
         .setSmallIcon(android.R.drawable.stat_sys_upload)
         .setContentTitle("ضغط الفيديو")
         .setContentText(text)
@@ -101,8 +102,11 @@ public final class CompressService extends Service {
         .setOngoing(busy)
         .setAutoCancel(!busy)
         .setOnlyAlertOnce(true)
-        .setProgress(busy ? 100 : 0, Math.max(0, value), busy && value < 0)
-        .build();
+        .setProgress(busy ? 100 : 0, Math.max(0, value), busy && value < 0);
+    // Otherwise Android waits ten seconds before showing it.
+    if (Build.VERSION.SDK_INT >= 31)
+      b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+    return b.build();
   }
 
   private void update(String text, int value) {
