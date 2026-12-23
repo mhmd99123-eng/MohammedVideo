@@ -665,6 +665,7 @@ public class PlayerActivity extends Activity {
     s.row("cc", "ترجمة SRT", captions.active() ? "ظاهرة" : null, this::showSubtitles);
     // Burning reads and writes gallery files, so it is left out of the private folder.
     if (!vault) s.row("burn", "حرق الترجمة في الفيديو", null, this::openBurn);
+    s.row("compress", "ضغط الفيديو", null, this::openCompress);
     s.row("speed", "سرعة التشغيل", speed + "×", this::showSpeed);
     s.row(
         "fit",
@@ -1352,6 +1353,24 @@ public class PlayerActivity extends Activity {
     showFeedback(locked ? "اللمس مقفل" : "تم فك القفل");
   }
 
+  private boolean compressing;
+
+  /** True when the original was deleted on the compress screen, so nothing is left to play here. */
+  private boolean compressedAway() {
+    android.content.SharedPreferences done = CompressService.state(this);
+    return compressing
+        && done.getBoolean("deleted", false)
+        && uri.toString().equals(done.getString("source", ""));
+  }
+
+  private void openCompress() {
+    savePosition();
+    wantsPlay = false;
+    if (player != null) player.setPlayWhenReady(false);
+    compressing = true;
+    startActivity(CompressActivity.open(this, uri, name, vault));
+  }
+
   private void openBurn() {
     savePosition();
     wantsPlay = false;
@@ -1819,6 +1838,10 @@ public class PlayerActivity extends Activity {
   protected void onResume() {
     super.onResume();
     if (video == null) return;
+    if (compressedAway()) {
+      finish();
+      return;
+    }
     foreground = true;
     openingOther = false;
     // A finished video has no frame left to draw on a new surface; show its first one instead.

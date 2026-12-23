@@ -234,6 +234,16 @@ final class PlayerButton extends View {
         canvas.drawLine(-2, 1, 3, 1, paint);
         canvas.drawLine(-2, 5, 3, 5, paint);
       }
+      case "compress" -> {
+        // Two arrows pressing a line from above and below.
+        c.drawLine(5, 12, 19, 12, paint);
+        c.drawLine(12, 2.5f, 12, 8.5f, paint);
+        c.drawLine(9, 6, 12, 9, paint);
+        c.drawLine(15, 6, 12, 9, paint);
+        c.drawLine(12, 21.5f, 12, 15.5f, paint);
+        c.drawLine(9, 18, 12, 15, paint);
+        c.drawLine(15, 18, 12, 15, paint);
+      }
       case "close" -> {
         canvas.drawLine(-5, -5, 5, 5, paint);
         canvas.drawLine(5, -5, -5, 5, paint);

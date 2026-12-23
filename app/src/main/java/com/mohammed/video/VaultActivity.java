@@ -126,6 +126,7 @@ public class VaultActivity extends Activity {
     LinearLayout first = Ui.row(this), second = Ui.row(this);
     action(first, "ارفع على Drive", () -> share(true));
     action(first, "مشاركة", () -> share(false));
+    action(first, "ضغط", this::compress);
     action(second, "رجّعه للاستديو", this::confirmRestore);
     action(second, "حذف", this::confirmDelete);
     action(second, "الكل", this::pickAll);
@@ -368,6 +369,16 @@ public class VaultActivity extends Activity {
             .putExtra(
                 Intent.EXTRA_EXCLUDE_COMPONENTS,
                 new ComponentName[] {new ComponentName(this, ImportActivity.class)}));
+  }
+
+  private void compress() {
+    ArrayList<Vault.Entry> files = chosen();
+    if (files.size() != 1 || !files.get(0).video()) {
+      toast("حدد فيديو واحد للضغط");
+      return;
+    }
+    Vault.Entry e = files.get(0);
+    startActivity(CompressActivity.open(this, Uri.fromFile(e.file), e.name, true));
   }
 
   private void confirmRestore() {

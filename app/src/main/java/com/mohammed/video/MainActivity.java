@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
   Adapter adapter;
   int sortMode = 0, generation = 0, columns = 2;
   float pinch = 1;
-  TextView resumeCard, move, refresh;
+  TextView resumeCard, move, compress, refresh;
   LinearLayout moveBar;
   FrameLayout screen;
   Sheet sheet;
@@ -277,6 +277,8 @@ public class MainActivity extends Activity {
     moveBar.addView(move, new LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1));
     LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, Ui.dp(this, 50));
     cp.setMarginStart(Ui.dp(this, 8));
+    compress = Ui.button(this, "ضغط", this::compressPicked);
+    moveBar.addView(compress, new LinearLayout.LayoutParams(cp));
     moveBar.addView(Ui.button(this, "إلغاء", this::onBackPressed), cp);
     FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
     mp.bottomMargin = Ui.dp(this, 14);
@@ -320,6 +322,7 @@ public class MainActivity extends Activity {
   void showPicked() {
     boolean on = !picked.isEmpty();
     move.setText("نقل للمجلد الآمن (" + picked.size() + ")");
+    if (on) compress.setVisibility(picked.size() == 1 ? View.VISIBLE : View.GONE);
     if (on == (moveBar.getVisibility() == View.VISIBLE)) return;
     if (on) {
       moveBar.setVisibility(View.VISIBLE);
@@ -340,6 +343,17 @@ public class MainActivity extends Activity {
           .setDuration(180)
           .setInterpolator(new android.view.animation.AccelerateInterpolator())
           .withEndAction(() -> moveBar.setVisibility(View.GONE));
+  }
+
+  void compressPicked() {
+    for (Item i : all)
+      if (picked.contains(i.uri)) {
+        startActivity(CompressActivity.open(this, i.uri, i.name, false));
+        break;
+      }
+    picked.clear();
+    showPicked();
+    adapter.notifyDataSetChanged();
   }
 
   void movePicked() {
