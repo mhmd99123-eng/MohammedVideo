@@ -21,6 +21,10 @@ import java.io.File;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -327,7 +331,7 @@ final class Compressor {
     }
     if (error.get() instanceof ExportException x) {
       Log.w(TAG, "encode", x);
-      throw new EncodeFailed("جوالك ما قدر يضغط هذا الفيديو (" + x.getErrorCodeName() + ")");
+      throw new EncodeFailed("جوالك ما قدر يضغط هذا الفيديو");
     }
     if (error.get() != null) throw error.get();
   }
@@ -472,6 +476,8 @@ final class Compressor {
       Reference original, Uri copy, List<Place> places, Map<Integer, Integer> offsets)
       throws Exception {
     MediaMetadataRetriever r = new MediaMetadataRetriever();
+    // The original is decoded beside the copy, not after it.
+    ExecutorService beside = Executors.newSingleThreadExecutor();
     try {
       r.setDataSource(context, copy);
       double[] out = new double[places.size()];
@@ -482,10 +488,17 @@ final class Compressor {
         Frames near = frames(context, copy, Math.max(0, p.time - 300_000), p.time + 300_000);
         if (near.times.length == 0) throw new Exception("الفيديو المضغوط ناقص لقطات");
         long t = near.times[near.near(p.time)];
-        Picture made = picture(r, t, 0, 0);
         Integer known = offsets.get(p.group);
+        Future<Picture> first =
+            beside.submit(() -> original.at(t + p.later, known == null ? 0 : known));
+        Picture made = picture(r, t, 0, 0);
+        try {
+          first.get();
+        } catch (ExecutionException e) {
+          throw e.getCause() instanceof Exception x ? x : e;
+        }
         if (known != null) {
-          out[i] = ssim(original.at(t + p.later, known), made);
+          out[i] = ssim(first.get(), made);
           continue;
         }
         double[] tried = new double[3];
@@ -503,6 +516,9 @@ final class Compressor {
       }
       return out;
     } finally {
+      // The original's decoder must be idle before anyone closes it.
+      beside.shutdown();
+      beside.awaitTermination(20, TimeUnit.SECONDS);
       r.release();
     }
   }
@@ -644,11 +660,15 @@ final class Compressor {
     if (want.quality == CompressOptions.TARGET) return Math.min(bytes, want.targetMb * 1048576L);
     int[] size = CompressOptions.fit(width, height, want.shortSide);
     double all = bytes * 8000.0 / duration, sound = Math.min(192_000, all * .2);
-    double video =
-        size[0]
-            * (double) size[1]
+    double pixels = size[0] * (double) size[1];
+    double usual =
+        pixels
             * 30
             * bitsPerPixel(c, want.h264 ? MimeTypes.VIDEO_H264 : MimeTypes.VIDEO_H265, want.quality);
+    // A video that needed a lot of bits to begin with will need more than the usual.
+    double share = want.quality == CompressOptions.SMALLER ? .4 : want.quality == CompressOptions.BALANCED ? .5 : .65;
+    double own = (all - sound) * share * Math.pow(pixels / ((double) width * height), .6);
+    double video = Math.sqrt(usual * own);
     if (want.audio == CompressOptions.AUDIO_NONE) sound = 0;
     return (long) (Math.min(all * .9, video + sound) * duration / 8000);
   }
@@ -682,17 +702,19 @@ final class Compressor {
     double fps = o.fps > 0 ? o.fps : s.fps, pixels = (double) o.width * o.height * fps;
     double high = Math.min(120e6, s.videoRate * .9);
     double low = Math.min(high, Math.max(120_000, pixels * .003));
-    double target = want.score();
+    // A picture made smaller on purpose is not held to the last detail.
+    double target = Math.max(Quality.SMALLER, want.score() - (o.resized ? 1.5 : 0));
     double next =
         Math.max(low, Math.min(high * .75, pixels * bitsPerPixel(context, o.mime, want.quality)));
     ArrayList<Quality.Point> points = new ArrayList<>();
     HashMap<Integer, Integer> offsets = new HashMap<>();
-    int tries = want.fast ? 2 : 5;
-    double enough = want.fast ? .7 : .3;
+    int tries = want.fast ? 3 : 5;
     try (Reference original = new Reference(s, o)) {
       for (int i = 0; i < tries; i++) {
         points.add(test(s, o, parts, offset / 1000, next, original, places, offsets));
         progress.at((i + 1f) / tries);
+        // In a hurry a near miss will do for the second try, but not a wild one.
+        double enough = !want.fast ? .3 : i == 0 ? .7 : 2.5;
         if (Math.abs(points.get(i).score - target) < enough) break;
         double wanted = Math.max(low, Math.min(high, Quality.bitrateFor(target, points)));
         if (Math.abs(Quality.log2(wanted / next)) < .08) break;

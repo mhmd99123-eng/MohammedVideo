@@ -57,7 +57,7 @@ public final class CompressService extends Service {
     active = this;
     latest = startId;
     startedAt = SystemClock.elapsedRealtime();
-    startedFrom = CompressQueue.progress(CompressQueue.all(this));
+    startedFrom = CompressQueue.progress(current());
     startForeground(
         WORKING,
         notification("جارٍ تجهيز الفيديوهات…", -1, true),
@@ -89,7 +89,7 @@ public final class CompressService extends Service {
 
   private Notification notification(String text, int value, boolean busy) {
     // Private videos are reached through the folder's lock, never straight from a notification.
-    boolean gallery = !CompressQueue.list(this, false).isEmpty();
+    boolean gallery = sides.contains(false);
     Intent open =
         gallery ? CompressActivity.queue(this, false) : new Intent(this, VaultActivity.class);
     open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -118,21 +118,21 @@ public final class CompressService extends Service {
       new Runnable() {
         @Override
         public void run() {
-          ArrayList<CompressQueue.Job> all = CompressQueue.all(CompressService.this);
+          ArrayList<CompressQueue.Job> all = current();
           int over = 0;
           for (CompressQueue.Job j : all) if (j.over()) over++;
           float part = CompressQueue.progress(all);
           post(
               WORKING,
               notification(
-                  (over + 1) + " من " + all.size() + remaining(), Math.round(part * 100), true));
+                  Math.min(over + 1, all.size()) + " من " + all.size() + remaining(), Math.round(part * 100), true));
           main.postDelayed(this, 1500);
         }
       };
 
   /** For the whole list, from how fast it has gone since this run began. */
   String remaining() {
-    float now = CompressQueue.progress(CompressQueue.all(this)), gone = now - startedFrom;
+    float now = CompressQueue.progress(current()), gone = now - startedFrom;
     long passed = SystemClock.elapsedRealtime() - startedAt;
     if (gone < .03f || passed < 5000) return "";
     long left = (long) (passed * (1 - now) / gone / 1000);
@@ -141,9 +141,19 @@ public final class CompressService extends Service {
 
   // ---- The queue ----
 
+  /** The lists being worked on; an old finished list on the other side of the lock is not news. */
+  private final HashSet<Boolean> sides = new HashSet<>();
+
+  private ArrayList<CompressQueue.Job> current() {
+    ArrayList<CompressQueue.Job> all = CompressQueue.all(this);
+    for (CompressQueue.Job j : all) if (!j.over()) sides.add(j.vault);
+    all.removeIf(j -> !sides.contains(j.vault));
+    return all;
+  }
+
   /** Starts whatever may start now. Always on the main thread. */
   private void pump() {
-    ArrayList<CompressQueue.Job> all = CompressQueue.all(this);
+    ArrayList<CompressQueue.Job> all = current();
     while (true) {
       int encoding = 0;
       boolean heavy = false;
@@ -222,7 +232,9 @@ public final class CompressService extends Service {
     } catch (Exception | OutOfMemoryError e) {
       Log.w(Compressor.TAG, "job", e);
       status = j.cancel.get() ? CompressQueue.CANCELLED : CompressQueue.FAILED;
-      text = e.getMessage() == null ? "ما اكتمل الضغط" : e.getMessage();
+      text = "ما اكتمل الضغط";
+      if (e.getMessage() != null && e.getMessage().matches("(?s).*[\\u0600-\\u06FF].*"))
+        text = e.getMessage();
     } finally {
       temp.delete();
     }
@@ -253,7 +265,12 @@ public final class CompressService extends Service {
     Compressor.Source s = Compressor.probe(this, j.uri);
     j.size = s.size;
     j.duration = s.info.duration;
-    Compressor.Settings o = c.plan(s, j.options);
+    Compressor.Settings o;
+    try {
+      o = c.plan(s, j.options);
+    } catch (Compressor.EncodeFailed e) {
+      throw s.hdr() ? new Compressor.EncodeFailed("فيديو HDR، وجوالك ما يقدر يضغطه بألوانه") : e;
+    }
     boolean target = j.options.quality == CompressOptions.TARGET;
     double score;
     for (int tries = 0; ; tries++) {
