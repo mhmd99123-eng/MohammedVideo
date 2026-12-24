@@ -1357,10 +1357,8 @@ public class PlayerActivity extends Activity {
 
   /** True when the original was deleted on the compress screen, so nothing is left to play here. */
   private boolean compressedAway() {
-    android.content.SharedPreferences done = CompressService.state(this);
-    return compressing
-        && done.getBoolean("deleted", false)
-        && uri.toString().equals(done.getString("source", ""));
+    CompressQueue.Job job = compressing ? CompressQueue.find(this, uri) : null;
+    return job != null && job.deleted;
   }
 
   private void openCompress() {
@@ -1368,7 +1366,7 @@ public class PlayerActivity extends Activity {
     wantsPlay = false;
     if (player != null) player.setPlayWhenReady(false);
     compressing = true;
-    startActivity(CompressActivity.open(this, uri, name, vault));
+    startActivity(CompressActivity.open(this, java.util.Collections.singletonList(uri), vault));
   }
 
   private void openBurn() {

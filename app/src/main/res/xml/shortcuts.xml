@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="compress" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_compress">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.mohammed.video" android:targetClass="com.mohammed.video.CompressActivity"/>
+    </shortcut>
+</shortcuts>

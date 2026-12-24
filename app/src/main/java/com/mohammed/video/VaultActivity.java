@@ -31,7 +31,7 @@ public class VaultActivity extends Activity {
   private final LinkedHashSet<String> picked = new LinkedHashSet<>();
   private final Adapter adapter = new Adapter();
   private LinearLayout content, lockScreen, actions;
-  private TextView count, empty, lockText;
+  private TextView count, empty, compressing, lockText;
   private boolean asking, autoAsk = true, destroyed, working, revealing;
   private CancellationSignal prompt;
   private LockArt lock;
@@ -86,6 +86,11 @@ public class VaultActivity extends Activity {
     TextView title = Ui.text(this, "المجلد الآمن", 30, Ui.TEXT);
     Ui.bold(title);
     heading.addView(title, new LinearLayout.LayoutParams(0, Ui.dp(this, 62), 1));
+    compressing =
+        Ui.button(this, "الضغط", () -> startActivity(CompressActivity.queue(this, true)));
+    LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-2, -2);
+    hp.setMarginEnd(Ui.dp(this, 8));
+    heading.addView(compressing, hp);
     heading.addView(Ui.button(this, "رجوع", this::finish));
     content.addView(heading);
     count = Ui.text(this, "", 13, Ui.MUTED);
@@ -285,6 +290,8 @@ public class VaultActivity extends Activity {
                 ? ""
                 : items.size() + " ملف · " + Vault.size(bytes) + " · اضغط مطوّل للتحديد");
     empty.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
+    compressing.setVisibility(
+        CompressQueue.list(this, true).isEmpty() ? View.GONE : View.VISIBLE);
     boolean acting = !picked.isEmpty();
     if (acting && actions.getVisibility() != View.VISIBLE) {
       actions.setAlpha(0);
@@ -372,13 +379,10 @@ public class VaultActivity extends Activity {
   }
 
   private void compress() {
-    ArrayList<Vault.Entry> files = chosen();
-    if (files.size() != 1 || !files.get(0).video()) {
-      toast("حدد فيديو واحد للضغط");
-      return;
-    }
-    Vault.Entry e = files.get(0);
-    startActivity(CompressActivity.open(this, Uri.fromFile(e.file), e.name, true));
+    ArrayList<Uri> videos = new ArrayList<>();
+    for (Vault.Entry e : chosen()) if (e.video()) videos.add(Uri.fromFile(e.file));
+    if (videos.isEmpty()) toast("حدد فيديو واحد على الأقل");
+    else startActivity(CompressActivity.open(this, videos, true));
   }
 
   private void confirmRestore() {
