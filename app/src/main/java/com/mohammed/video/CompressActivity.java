@@ -92,8 +92,20 @@ public final class CompressActivity extends Activity {
     picked.clear();
     direct = uris != null && !uris.isEmpty();
     if (!direct) {
-      if (CompressQueue.list(this, vault).isEmpty()) showPick();
-      else showQueue();
+      if (CompressQueue.working(this, vault)) {
+        showQueue();
+        return;
+      }
+      io.execute(
+          () -> {
+            CompressQueue.prune(this, vault);
+            main.post(
+                () -> {
+                  if (destroyed) return;
+                  if (CompressQueue.list(this, vault).isEmpty()) showPick();
+                  else showQueue();
+                });
+          });
       return;
     }
     CompressQueue.Job known = uris.size() == 1 ? CompressQueue.find(this, uris.get(0)) : null;
