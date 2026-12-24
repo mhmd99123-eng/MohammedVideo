@@ -180,6 +180,9 @@ public class MainActivity extends Activity {
             "المجلد الآمن",
             () -> startActivity(new Intent(this, VaultActivity.class))),
         vp);
+    options.addView(
+        Ui.button(this, "الضغط", () -> startActivity(CompressActivity.queue(this, false))),
+        new LinearLayout.LayoutParams(vp));
     root.addView(options);
     resumeCard =
         Ui.button(
@@ -321,8 +324,7 @@ public class MainActivity extends Activity {
 
   void showPicked() {
     boolean on = !picked.isEmpty();
-    move.setText("نقل للمجلد الآمن (" + picked.size() + ")");
-    if (on) compress.setVisibility(picked.size() == 1 ? View.VISIBLE : View.GONE);
+    move.setText("للمجلد الآمن (" + picked.size() + ")");
     if (on == (moveBar.getVisibility() == View.VISIBLE)) return;
     if (on) {
       moveBar.setVisibility(View.VISIBLE);
@@ -346,11 +348,8 @@ public class MainActivity extends Activity {
   }
 
   void compressPicked() {
-    for (Item i : all)
-      if (picked.contains(i.uri)) {
-        startActivity(CompressActivity.open(this, i.uri, i.name, false));
-        break;
-      }
+    if (picked.isEmpty()) return;
+    startActivity(CompressActivity.open(this, picked, false));
     picked.clear();
     showPicked();
     adapter.notifyDataSetChanged();

@@ -43,9 +43,7 @@ final class Compressor {
   /** The average red, green or blue may differ by this much (of 255) before we call it changed. */
   private static final double COLOR_LIMIT = 6;
 
-  /** How many places of the finished video are compared, and the least any of them may reach. */
-  private static final int PLACES = 16;
-
+  /** The least closeness any single picture of a finished video may have. */
   private static final double WORST = 12.5;
 
   static final class Source {
@@ -75,20 +73,19 @@ final class Compressor {
     }
   }
 
-  static final class Choice {
-    int bitrate;
-    long bytes;
-    double score;
+  /** How this video will be encoded. */
+  static final class Settings {
+    String mime;
+    int bitrate, width, height, fps, audio;
+    long expected;
+    boolean resized;
   }
 
-  /** Either may be null: this video would not get noticeably smaller that way. */
-  static final class Plan {
-    /** True when {@link #same} is only very close, because fully the same would save nothing. */
-    boolean close;
-
-    Source source;
-    String mime;
-    Choice same, smaller;
+  /** Nothing went wrong; this video is simply better left alone. */
+  static final class Skip extends Exception {
+    Skip(String why) {
+      super(why);
+    }
   }
 
   interface Progress {
@@ -97,16 +94,13 @@ final class Compressor {
 
   private final Context context;
   private final Handler main = new Handler(Looper.getMainLooper());
-  private final AtomicBoolean cancelled = new AtomicBoolean();
+  private final AtomicBoolean cancelled;
   private final Progress progress;
 
-  Compressor(Context context, Progress progress) {
+  Compressor(Context context, AtomicBoolean cancelled, Progress progress) {
     this.context = context.getApplicationContext();
+    this.cancelled = cancelled;
     this.progress = progress;
-  }
-
-  void cancel() {
-    cancelled.set(true);
   }
 
   private void check() {
@@ -215,71 +209,79 @@ final class Compressor {
   // ---- Encoding ----
 
   /** Whether this phone can encode this size; Media3 would otherwise quietly shrink the picture. */
-  private static boolean canEncode(String mime, MediaInfo v) {
+  private static boolean canEncode(String mime, int width, int height) {
     for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
       if (i.isEncoder())
         for (String t : i.getSupportedTypes())
           if (t.equalsIgnoreCase(mime)) {
             MediaCodecInfo.VideoCapabilities can = i.getCapabilitiesForType(t).getVideoCapabilities();
             // Media3 encodes upright videos lying down, with a note to turn them back.
-            int w = Math.max(v.width, v.height) & ~1, h = Math.min(v.width, v.height) & ~1;
+            int w = Math.max(width, height) & ~1, h = Math.min(width, height) & ~1;
             if (can != null && can.isSizeSupported(w, h)) return true;
           }
     return false;
   }
 
   /** The same settings for the test pieces and the real thing, or the tests would mean nothing. */
-  static Transformer transformer(
-      Context c, String mime, int bitrate, Transformer.Listener listener) {
-    return new Transformer.Builder(c)
-        .setVideoMimeType(mime)
-        .setEncoderFactory(
-            new DefaultEncoderFactory.Builder(c)
-                .setEnableFallback(true)
-                .setRequestedVideoEncoderSettings(
-                    new VideoEncoderSettings.Builder()
-                        .setBitrate(bitrate)
-                        // Full pictures are the costly ones; one every two seconds still seeks well.
-                        .setiFrameIntervalSeconds(2)
-                        .build())
-                .build())
-        .addListener(listener)
+  private Transformer transformer(Settings o, Transformer.Listener listener) {
+    DefaultEncoderFactory.Builder encoder =
+        new DefaultEncoderFactory.Builder(context)
+            .setEnableFallback(true)
+            .setRequestedVideoEncoderSettings(
+                new VideoEncoderSettings.Builder()
+                    .setBitrate(o.bitrate)
+                    // Full pictures are the costly ones; one every two seconds still seeks well.
+                    .setiFrameIntervalSeconds(2)
+                    .build());
+    Transformer.Builder b = new Transformer.Builder(context).setVideoMimeType(o.mime);
+    if (o.audio == CompressOptions.AUDIO_LIGHT) {
+      b.setAudioMimeType(MimeTypes.AUDIO_AAC);
+      encoder.setRequestedAudioEncoderSettings(
+          new AudioEncoderSettings.Builder().setBitrate(128_000).build());
+    }
+    return b.setEncoderFactory(encoder.build()).addListener(listener).build();
+  }
+
+  private static EditedMediaItem item(MediaItem video, Settings o, boolean silent) {
+    ArrayList<androidx.media3.common.Effect> effects = new ArrayList<>();
+    if (o.fps > 0)
+      effects.add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(o.fps));
+    if (o.resized)
+      effects.add(
+          androidx.media3.effect.Presentation.createForWidthAndHeight(
+              o.width, o.height, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT));
+    return new EditedMediaItem.Builder(video)
+        .setRemoveAudio(silent)
+        .setEffects(new Effects(Collections.emptyList(), effects))
         .build();
   }
 
-  static Composition composition(List<EditedMediaItem> items) {
-    return new Composition.Builder(new EditedMediaItemSequence.Builder(items).build())
-        .setHdrMode(Composition.HDR_MODE_KEEP_HDR)
-        .build();
+  /** The phone could not do it; may work with nothing else running. */
+  static final class EncodeFailed extends Exception {
+    EncodeFailed(String why) {
+      super(why);
+    }
   }
 
-  private void encode(Source s, List<long[]> parts, String mime, int bitrate, File out)
+  /** Encodes and waits. Media3 wants to be driven from the main thread. */
+  private void encode(
+      List<EditedMediaItem> items, Settings o, File out, long minutes, Progress at)
       throws Exception {
     CountDownLatch done = new CountDownLatch(1);
     AtomicReference<Exception> error = new AtomicReference<>();
     AtomicReference<Transformer> running = new AtomicReference<>();
-    ArrayList<EditedMediaItem> items = new ArrayList<>();
-    for (long[] p : parts)
-      items.add(
-          new EditedMediaItem.Builder(
-                  new MediaItem.Builder()
-                      .setUri(s.uri)
-                      .setClippingConfiguration(
-                          new MediaItem.ClippingConfiguration.Builder()
-                              .setStartPositionMs(p[0])
-                              .setEndPositionMs(p[1])
-                              .build())
-                      .build())
-              .setRemoveAudio(true)
-              .build());
+    AtomicBoolean gaveUp = new AtomicBoolean();
+    Composition composition =
+        new Composition.Builder(new EditedMediaItemSequence.Builder(items).build())
+            .setHdrMode(Composition.HDR_MODE_KEEP_HDR)
+            .build();
     main.post(
         () -> {
+          if (gaveUp.get()) return;
           try {
             Transformer t =
                 transformer(
-                    context,
-                    mime,
-                    bitrate,
+                    o,
                     new Transformer.Listener() {
                       @Override
                       public void onCompleted(Composition c, ExportResult r) {
@@ -293,27 +295,52 @@ final class Compressor {
                       }
                     });
             running.set(t);
-            t.start(composition(items), out.getAbsolutePath());
+            t.start(composition, out.getAbsolutePath());
           } catch (Exception e) {
             error.set(e);
             done.countDown();
           }
         });
-    long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(4);
-    while (!done.await(100, TimeUnit.MILLISECONDS))
-      if (cancelled.get() || System.nanoTime() > deadline) {
+    long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(minutes);
+    ProgressHolder holder = new ProgressHolder();
+    for (int turn = 0; !done.await(60, TimeUnit.MILLISECONDS); turn++) {
+      if (at != null && turn % 8 == 7)
         main.post(
             () -> {
-              if (running.get() != null) running.get().cancel();
+              Transformer t = running.get();
+              if (t != null
+                  && done.getCount() > 0
+                  && t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE)
+                at.at(holder.progress / 100f);
             });
-        check();
-        throw new Exception("تجربة الضغط طوّلت أكثر من اللازم على هذا الجوال");
-      }
+      if (!cancelled.get() && System.nanoTime() < deadline) continue;
+      gaveUp.set(true);
+      CountDownLatch stopped = new CountDownLatch(1);
+      main.post(
+          () -> {
+            if (running.get() != null) running.get().cancel();
+            stopped.countDown();
+          });
+      stopped.await(10, TimeUnit.SECONDS);
+      check();
+      throw new Exception("الضغط طوّل أكثر من اللازم على هذا الجوال");
+    }
     if (error.get() instanceof ExportException x) {
-      Log.w(TAG, "test encode", x);
-      throw new Exception("جوالك ما قدر يضغط هذا الفيديو (" + x.getErrorCodeName() + ")");
+      Log.w(TAG, "encode", x);
+      throw new EncodeFailed("جوالك ما قدر يضغط هذا الفيديو (" + x.getErrorCodeName() + ")");
     }
     if (error.get() != null) throw error.get();
+  }
+
+  /** The whole video. */
+  void export(Source s, Settings o, File out) throws Exception {
+    encode(
+        Collections.singletonList(
+            item(MediaItem.fromUri(s.uri), o, o.audio == CompressOptions.AUDIO_NONE)),
+        o,
+        out,
+        330,
+        progress);
   }
 
   // ---- Comparing pictures ----
@@ -324,9 +351,16 @@ final class Compressor {
     double red, green, blue;
   }
 
-  private static Picture picture(MediaMetadataRetriever r, long us) throws Exception {
+  /** {@code width} and {@code height} shrink the picture first; 0 leaves it as it is. */
+  private static Picture picture(MediaMetadataRetriever r, long us, int width, int height)
+      throws Exception {
     Bitmap b = r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST);
     if (b == null) throw new Exception("تعذّرت مقارنة صورة الفيديو");
+    if (width > 0) {
+      Bitmap small = Bitmap.createScaledBitmap(b, width, height, true);
+      if (small != b) b.recycle();
+      b = small;
+    }
     Picture p = new Picture();
     int w = b.getWidth() & ~1;
     p.width = w / 2;
@@ -358,24 +392,48 @@ final class Compressor {
     return p;
   }
 
-  /** A picture of the original and the moment in the copy where it should appear. */
-  private static final class Pair {
-    final Picture original;
-    final long expected;
-    final int group;
+  /** Pictures of the original, each decoded once however many copies it is held against. */
+  private final class Reference implements AutoCloseable {
+    final MediaMetadataRetriever r = new MediaMetadataRetriever();
+    final Source s;
+    final Settings o;
+    final LinkedHashMap<Long, Picture> kept = new LinkedHashMap<>();
 
-    Pair(Picture original, long expected, int group) {
-      this.original = original;
-      this.expected = expected;
-      this.group = group;
+    Reference(Source s, Settings o) {
+      this.s = s;
+      this.o = o;
+      r.setDataSource(context, s.uri);
+    }
+
+    /** The picture {@code shift} frames from the one nearest to this time. */
+    Picture at(long us, int shift) throws Exception {
+      Frames near = frames(context, s.uri, Math.max(0, us - 300_000), us + 300_000);
+      if (near.times.length == 0) throw new Exception("تعذّرت قراءة لقطات الفيديو");
+      long t = near.times[bound(near.near(us) + shift, near)];
+      Picture p = kept.get(t);
+      if (p == null) {
+        p = picture(r, t, o.resized ? o.width : 0, o.height);
+        kept.put(t, p);
+        if (kept.size() > 24) kept.remove(kept.keySet().iterator().next());
+      }
+      return p;
+    }
+
+    @Override
+    public void close() {
+      try {
+        r.release();
+      } catch (Exception ignored) {
+      }
     }
   }
 
-  private static double ssim(Picture a, MediaMetadataRetriever copy, long us) throws Exception {
-    Picture b = picture(copy, us);
+  /** A moment in the copy; the original shows the same thing {@code later} microseconds later. */
+  private record Place(long time, long later, int group) {}
+
+  private static double ssim(Picture a, Picture b) throws Exception {
     if (Math.abs(a.width - b.width) > 8 || Math.abs(a.height - b.height) > 8)
-      throw new Exception("جوالك ما قدر يضغط بنفس الدقة، فوقّفنا عشان ما تنقص");
-    if (a.width != b.width || a.height != b.height) return crop(a, b);
+      throw new Exception("جوالك ما قدر يطلع الدقة المطلوبة، فما حفظنا النسخة");
     double shift =
         Math.max(
             Math.abs(a.red - b.red),
@@ -384,7 +442,9 @@ final class Compressor {
       Log.w(TAG, "colour moved by " + shift);
       throw new ColorChanged();
     }
-    return Quality.ssim(a.light, b.light, a.width, a.height);
+    return a.width != b.width || a.height != b.height
+        ? crop(a, b)
+        : Quality.ssim(a.light, b.light, a.width, a.height);
   }
 
   /** Some encoders round the size to a multiple of 16; compare what both pictures have. */
@@ -408,28 +468,29 @@ final class Compressor {
    * How close the copy is. The copy can start a frame early or late, so the first call finds the
    * offset of each group and {@code offsets} keeps it.
    */
-  private static double[] compare(
-      Context c, Uri copy, List<Pair> pairs, Map<Integer, Integer> offsets, AtomicBoolean stop)
+  private double[] compare(
+      Reference original, Uri copy, List<Place> places, Map<Integer, Integer> offsets)
       throws Exception {
     MediaMetadataRetriever r = new MediaMetadataRetriever();
     try {
-      r.setDataSource(c, copy);
-      double[] out = new double[pairs.size()];
+      r.setDataSource(context, copy);
+      double[] out = new double[places.size()];
       HashMap<Integer, double[][]> trials = new HashMap<>();
       for (int i = 0; i < out.length; i++) {
-        if (stop.get()) throw new CancellationException();
-        Pair p = pairs.get(i);
-        Frames near = frames(c, copy, Math.max(0, p.expected - 300_000), p.expected + 300_000);
+        check();
+        Place p = places.get(i);
+        Frames near = frames(context, copy, Math.max(0, p.time - 300_000), p.time + 300_000);
         if (near.times.length == 0) throw new Exception("الفيديو المضغوط ناقص لقطات");
-        int at = near.near(p.expected);
+        long t = near.times[near.near(p.time)];
+        Picture made = picture(r, t, 0, 0);
         Integer known = offsets.get(p.group);
         if (known != null) {
-          out[i] = ssim(p.original, r, near.times[bound(at + known, near)]);
+          out[i] = ssim(original.at(t + p.later, known), made);
           continue;
         }
-        double[] t = new double[3];
-        for (int k = -1; k <= 1; k++) t[k + 1] = ssim(p.original, r, near.times[bound(at + k, near)]);
-        trials.computeIfAbsent(p.group, g -> new double[out.length][])[i] = t;
+        double[] tried = new double[3];
+        for (int k = -1; k <= 1; k++) tried[k + 1] = ssim(original.at(t + p.later, k), made);
+        trials.computeIfAbsent(p.group, g -> new double[out.length][])[i] = tried;
       }
       for (Map.Entry<Integer, double[][]> g : trials.entrySet()) {
         double[] sum = new double[3];
@@ -450,39 +511,25 @@ final class Compressor {
     return Math.max(0, Math.min(f.times.length - 1, i));
   }
 
-  /** The closeness of a finished video, taken at several places along it. */
-  static double verify(Context c, Source s, File copy, AtomicBoolean stop) throws Exception {
-    MediaMetadataRetriever r = new MediaMetadataRetriever();
-    ArrayList<Pair> pairs = new ArrayList<>();
-    try {
-      r.setDataSource(c, s.uri);
-      for (int i = 0; i < PLACES; i++) {
-        if (stop.get()) throw new CancellationException();
-        long at = (long) (s.info.duration * 1000 * (i + .3) / PLACES);
-        Frames near = frames(c, s.uri, Math.max(0, at - 200_000), at + 200_000);
-        if (near.times.length == 0) continue;
-        long t = near.times[near.near(at)];
-        pairs.add(new Pair(picture(r, t), t, 0));
-      }
-    } finally {
-      r.release();
+  /** The closeness of a finished video, taken at {@code count} places along it. */
+  double verify(Source s, Settings o, File file, int count, boolean strict) throws Exception {
+    Uri copy = Uri.fromFile(file);
+    checkColor(context, s, copy);
+    ArrayList<Place> places = new ArrayList<>();
+    for (int i = 0; i < count; i++)
+      places.add(new Place((long) (s.info.duration * 1000 * (i + .3) / count), 0, 0));
+    try (Reference original = new Reference(s, o)) {
+      // The first few find the offset; the rest use it.
+      HashMap<Integer, Integer> offsets = new HashMap<>();
+      double[] a = compare(original, copy, places.subList(0, 2), offsets);
+      double[] b = compare(original, copy, places.subList(2, count), offsets);
+      double[] all = Arrays.copyOf(a, count);
+      System.arraycopy(b, 0, all, 2, b.length);
+      double worst = Quality.decibels(Arrays.stream(all).min().getAsDouble());
+      Log.i(TAG, "worst picture " + worst + " of " + count);
+      if (strict && worst < WORST) throw new Blurred();
+      return Quality.score(all);
     }
-    if (pairs.isEmpty()) throw new Exception("تعذّر فحص الصورة");
-    checkColor(c, s, Uri.fromFile(copy));
-    // The first few find the offset; the rest use it.
-    HashMap<Integer, Integer> offsets = new HashMap<>();
-    int first = Math.min(3, pairs.size());
-    double[] a = compare(c, Uri.fromFile(copy), pairs.subList(0, first), offsets, stop);
-    double[] b =
-        first == pairs.size()
-            ? new double[0]
-            : compare(c, Uri.fromFile(copy), pairs.subList(first, pairs.size()), offsets, stop);
-    double[] all = Arrays.copyOf(a, a.length + b.length);
-    System.arraycopy(b, 0, all, a.length, b.length);
-    double worst = Quality.decibels(Arrays.stream(all).min().getAsDouble());
-    Log.i(TAG, "worst picture " + worst + " of " + all.length);
-    if (worst < WORST) throw new Blurred();
-    return Quality.score(all);
   }
 
   /** Part of the copy came out visibly broken up; more bits usually cure it. */
@@ -499,11 +546,11 @@ final class Compressor {
 
   // ---- Finding the bitrate ----
 
-  /** Three short pieces: an ordinary scene, a busy one, and nearly the hardest. */
-  private List<long[]> parts(Source s) throws Exception {
-    long ms = s.info.duration;
-    if (ms < 7000) return Collections.singletonList(new long[] {0, Math.min(ms, 4000)});
-    int looks = (int) Math.min(24, ms / 1500);
+  /** Short pieces of the video: ordinary, busy, and nearly the hardest; two are enough in a hurry. */
+  private List<long[]> parts(Source s, boolean fast) throws Exception {
+    long ms = s.info.duration, length = fast ? 1200 : 1500;
+    if (ms < 7000) return Collections.singletonList(new long[] {0, Math.min(ms, fast ? 2500 : 4000)});
+    int looks = (int) Math.min(fast ? 10 : 24, ms / 1500);
     long step = ms / looks;
     ArrayList<long[]> found = new ArrayList<>();
     for (int i = 0; i < looks; i++) {
@@ -514,87 +561,188 @@ final class Compressor {
     }
     found.sort(Comparator.comparingLong(x -> x[1]));
     TreeSet<Long> starts = new TreeSet<>();
-    for (double p : new double[] {.35, .7, .95})
+    for (double p : fast ? new double[] {.5, .9} : new double[] {.35, .7, .95})
       starts.add(found.get((int) Math.round(p * (found.size() - 1)))[0]);
     ArrayList<long[]> out = new ArrayList<>();
-    for (long at : starts) out.add(new long[] {at, at + 1500});
+    for (long at : starts) out.add(new long[] {at, at + length});
     return out;
   }
 
-  Plan plan(Uri uri) throws Exception {
-    Plan plan = new Plan();
-    Source s = plan.source = probe(context, uri);
-    progress.at(.05f);
-    plan.mime =
-        canEncode(MimeTypes.VIDEO_H265, s.info) ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264;
-    if (s.hdr() && plan.mime.equals(MimeTypes.VIDEO_H264)) throw new ColorChanged();
-    List<long[]> parts = parts(s);
-    progress.at(.15f);
-    ArrayList<Pair> pairs = new ArrayList<>();
-    long offset = 0, seconds = 0;
-    MediaMetadataRetriever r = new MediaMetadataRetriever();
-    try {
-      r.setDataSource(context, uri);
-      for (int i = 0; i < parts.size(); i++) {
-        long[] p = parts.get(i);
-        Frames f = frames(context, uri, p[0] * 1000, p[1] * 1000);
-        if (f.times.length == 0) throw new Exception("تعذّرت قراءة لقطات الفيديو");
-        if (i == 0) s.fps = Math.max(1, f.times.length * 1000f / (p[1] - p[0]));
-        for (double place : parts.size() == 1 ? new double[] {.2, .45, .7, .9} : new double[] {.4, .85}) {
-          check();
-          long t = f.times[(int) (place * (f.times.length - 1))];
-          pairs.add(new Pair(picture(r, t), offset + t - p[0] * 1000, i));
-        }
-        offset += (p[1] - p[0]) * 1000;
-        seconds += p[1] - p[0];
+  /** Everything but the bitrate. */
+  private Settings settings(Source s, CompressOptions want) throws Exception {
+    Settings o = new Settings();
+    int side = want.shortSide;
+    if (want.quality == CompressOptions.TARGET) {
+      // A tiny budget spread over a huge picture is mush; a smaller sharp one looks better.
+      double rate = targetRate(s, want), rateFps = want.fps > 0 ? Math.min(want.fps, s.fps) : s.fps;
+      for (int smaller : new int[] {1440, 1080, 720, 480}) {
+        int[] now = CompressOptions.fit(s.info.width, s.info.height, side);
+        if (rate / ((double) now[0] * now[1] * rateFps) >= .025) break;
+        if (Math.min(now[0], now[1]) > smaller) side = smaller;
       }
-    } finally {
-      r.release();
     }
-    progress.at(.25f);
+    int[] size = CompressOptions.fit(s.info.width, s.info.height, side);
+    o.width = size[0];
+    o.height = size[1];
+    o.resized = o.width != s.info.width || o.height != s.info.height;
+    o.fps = want.fps > 0 && s.fps > want.fps * 1.2 ? want.fps : 0;
+    o.audio = want.audio;
+    // Sound that is already light would only get worse.
+    if (o.audio == CompressOptions.AUDIO_LIGHT && s.audioRate < 165_000)
+      o.audio = CompressOptions.AUDIO_SAME;
+    if (!s.info.audio) o.audio = CompressOptions.AUDIO_SAME;
+    o.mime =
+        !want.h264 && canEncode(MimeTypes.VIDEO_H265, o.width, o.height)
+            ? MimeTypes.VIDEO_H265
+            : MimeTypes.VIDEO_H264;
+    if (s.hdr() && o.mime.equals(MimeTypes.VIDEO_H264))
+      throw new Skip("فيديو HDR، وضغطه بصيغة H.264 يغيّر ألوانه");
+    return o;
+  }
 
-    double pixels = (double) s.info.width * s.info.height * s.fps;
-    double high = Math.min(120e6, s.videoRate * .9), low = Math.min(high, Math.max(120_000, pixels * .003));
-    double next = Math.max(low, Math.min(high * .75, pixels * .05));
+  private static double sound(Source s, Settings o) {
+    return switch (o.audio) {
+      case CompressOptions.AUDIO_NONE -> 0;
+      case CompressOptions.AUDIO_LIGHT -> 128_000;
+      default -> s.audioRate;
+    };
+  }
+
+  private static double targetRate(Source s, CompressOptions want) {
+    double sound =
+        want.audio == CompressOptions.AUDIO_NONE
+            ? 0
+            : want.audio == CompressOptions.AUDIO_LIGHT ? Math.min(128_000, s.audioRate) : s.audioRate;
+    return Math.max(80_000, want.targetMb * 1048576.0 * 8000 / s.info.duration * .94 - sound);
+  }
+
+  /** What earlier videos on this phone needed, in bits per pixel. */
+  private static String lesson(String mime, int quality) {
+    return mime + quality;
+  }
+
+  static float bitsPerPixel(Context c, String mime, int quality) {
+    float usual = quality == CompressOptions.SMALLER ? .03f : quality == CompressOptions.BALANCED ? .042f : .06f;
+    if (mime.equals(MimeTypes.VIDEO_H264)) usual *= 1.4f;
+    return c.getSharedPreferences("compress_lessons", 0).getFloat(lesson(mime, quality), usual);
+  }
+
+  private void learn(Settings o, double fps, int quality) {
+    float used = (float) (o.bitrate / ((double) o.width * o.height * fps));
+    float before = bitsPerPixel(context, o.mime, quality);
+    context
+        .getSharedPreferences("compress_lessons", 0)
+        .edit()
+        .putFloat(lesson(o.mime, quality), Math.max(.004f, Math.min(.4f, before * .6f + used * .4f)))
+        .apply();
+  }
+
+  /** A first guess for the screen, before anything has been tried. 0 when it cannot be known. */
+  static long guess(
+      Context c, long bytes, long duration, int width, int height, CompressOptions want) {
+    if (duration <= 0 || width <= 0) return 0;
+    if (want.quality == CompressOptions.TARGET) return Math.min(bytes, want.targetMb * 1048576L);
+    int[] size = CompressOptions.fit(width, height, want.shortSide);
+    double all = bytes * 8000.0 / duration, sound = Math.min(192_000, all * .2);
+    double video =
+        size[0]
+            * (double) size[1]
+            * 30
+            * bitsPerPixel(c, want.h264 ? MimeTypes.VIDEO_H264 : MimeTypes.VIDEO_H265, want.quality);
+    if (want.audio == CompressOptions.AUDIO_NONE) sound = 0;
+    return (long) (Math.min(all * .9, video + sound) * duration / 8000);
+  }
+
+  Settings plan(Source s, CompressOptions want) throws Exception {
+    progress.at(.02f);
+    List<long[]> parts = parts(s, want.fast);
+    Frames first = frames(context, s.uri, parts.get(0)[0] * 1000, parts.get(0)[1] * 1000);
+    if (first.times.length == 0) throw new Exception("تعذّرت قراءة لقطات الفيديو");
+    s.fps = Math.max(1, first.times.length * 1000f / (parts.get(0)[1] - parts.get(0)[0]));
+    Settings o = settings(s, want);
+    if (want.quality == CompressOptions.TARGET) {
+      if (want.targetMb * 1048576L >= s.size * .97)
+        throw new Skip("حجمه أصلًا أقل من الحجم المطلوب");
+      o.bitrate = (int) Math.min(120e6, targetRate(s, want));
+      o.expected = want.targetMb * 1048576L;
+      return o;
+    }
+    ArrayList<Place> places = new ArrayList<>();
+    long offset = 0;
+    for (int i = 0; i < parts.size(); i++) {
+      long[] p = parts.get(i);
+      long length = (p[1] - p[0]) * 1000;
+      for (double at :
+          parts.size() == 1
+              ? new double[] {.2, .5, .85}
+              : want.fast ? new double[] {.75} : new double[] {.4, .85})
+        places.add(new Place(offset + (long) (length * at), p[0] * 1000 - offset, i));
+      offset += length;
+    }
+    double fps = o.fps > 0 ? o.fps : s.fps, pixels = (double) o.width * o.height * fps;
+    double high = Math.min(120e6, s.videoRate * .9);
+    double low = Math.min(high, Math.max(120_000, pixels * .003));
+    double target = want.score();
+    double next =
+        Math.max(low, Math.min(high * .75, pixels * bitsPerPixel(context, o.mime, want.quality)));
     ArrayList<Quality.Point> points = new ArrayList<>();
     HashMap<Integer, Integer> offsets = new HashMap<>();
-    for (int i = 0; i < 4; i++) {
-      Quality.Point p = test(plan, parts, seconds, next, pairs, offsets);
-      points.add(p);
-      progress.at(.25f + .15f * (i + 1));
-      if (Math.abs(p.score - Quality.SAME) < .35) break;
-      double wanted = Math.max(low, Math.min(high, Quality.bitrateFor(Quality.SAME, points)));
-      if (Math.abs(Quality.log2(wanted / next)) < .08) break;
-      next = wanted;
+    int tries = want.fast ? 2 : 5;
+    double enough = want.fast ? .7 : .3;
+    try (Reference original = new Reference(s, o)) {
+      for (int i = 0; i < tries; i++) {
+        points.add(test(s, o, parts, offset / 1000, next, original, places, offsets));
+        progress.at((i + 1f) / tries);
+        if (Math.abs(points.get(i).score - target) < enough) break;
+        double wanted = Math.max(low, Math.min(high, Quality.bitrateFor(target, points)));
+        if (Math.abs(Quality.log2(wanted / next)) < .08) break;
+        next = wanted;
+      }
     }
-    plan.same = choice(s, points, Quality.SAME, low, high);
-    progress.at(.85f);
-    double lower = Math.max(low, Math.min(high, Quality.bitrateFor(Quality.SMALLER, points)));
-    points.add(test(plan, parts, seconds, lower, pairs, offsets));
-    plan.smaller = choice(s, points, Quality.SMALLER, low, high);
-    if (plan.same == null) plan.close = (plan.same = close(s, points, low, high)) != null;
-    if (plan.same != null && plan.smaller != null && plan.smaller.bytes > plan.same.bytes * .92)
-      plan.smaller = null;
-    progress.at(1);
-    return plan;
+    // Fine grain makes the last bit of closeness very expensive, so step down before giving up.
+    for (double aim = target; aim >= Math.min(target, Quality.SMALLER + .3); aim -= .25) {
+      if (!choose(s, o, points, aim, low, high)) continue;
+      if (aim < target && o.expected > s.size * .7) continue;
+      if (aim == target) learn(o, fps, want.quality);
+      Log.i(TAG, "aim " + aim + " bitrate " + o.bitrate + " expect " + o.expected);
+      return o;
+    }
+    throw new Skip("مضغوط أصلًا، تركناه مثل ما هو");
   }
 
   private Quality.Point test(
-      Plan plan,
+      Source s,
+      Settings o,
       List<long[]> parts,
       long ms,
       double bitrate,
-      List<Pair> pairs,
+      Reference original,
+      List<Place> places,
       Map<Integer, Integer> offsets)
       throws Exception {
     check();
     File out = new File(context.getCacheDir(), "try-" + UUID.randomUUID() + ".mp4");
     try {
-      encode(plan.source, parts, plan.mime, (int) bitrate, out);
+      o.bitrate = (int) bitrate;
+      ArrayList<EditedMediaItem> items = new ArrayList<>();
+      for (long[] p : parts)
+        items.add(
+            item(
+                new MediaItem.Builder()
+                    .setUri(s.uri)
+                    .setClippingConfiguration(
+                        new MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(p[0])
+                            .setEndPositionMs(p[1])
+                            .build())
+                    .build(),
+                o,
+                true));
+      encode(items, o, out, 4, null);
       Uri copy = Uri.fromFile(out);
-      checkColor(context, plan.source, copy);
+      checkColor(context, s, copy);
       double actual = frames(context, copy, 0, Long.MAX_VALUE / 2).bytes * 8000.0 / ms;
-      double score = Quality.score(compare(context, copy, pairs, offsets, cancelled));
+      double score = Quality.score(compare(original, copy, places, offsets));
       Log.i(
           TAG,
           String.format(
@@ -610,32 +758,19 @@ final class Compressor {
     }
   }
 
-  /**
-   * Fine grain makes the last bit of closeness very expensive. Then a third off the size, if that
-   * still looks clearly better than the small choice, is what is worth offering.
-   */
-  private static Choice close(Source s, List<Quality.Point> points, double low, double high) {
-    for (double target = Quality.SAME - .4; target >= Quality.SMALLER + .8; target -= .2) {
-      Choice c = choice(s, points, target, low, high);
-      if (c != null && c.bytes <= s.size * .68) return c;
-    }
-    return null;
-  }
-
-  private static Choice choice(
-      Source s, List<Quality.Point> points, double target, double low, double high) {
+  /** Sets the bitrate for this closeness; false if it cannot be reached or saves too little. */
+  private static boolean choose(
+      Source s, Settings o, List<Quality.Point> points, double target, double low, double high) {
     double bitrate = Math.max(low, Math.min(high, Quality.bitrateFor(target, points)));
     Quality.Point near = points.get(0);
     for (Quality.Point p : points)
       if (Math.abs(Quality.log2(p.asked / bitrate)) < Math.abs(Quality.log2(near.asked / bitrate)))
         near = p;
     // Even the most we would spend does not look good enough.
-    if (bitrate >= high * .99 && near.score < target - .5) return null;
-    Choice c = new Choice();
-    c.bitrate = (int) bitrate;
-    c.score = target;
+    if (bitrate >= high * .99 && near.score < target - .5) return false;
+    o.bitrate = (int) bitrate;
     double video = bitrate * near.actual / near.asked;
-    c.bytes = (long) ((video + s.audioRate) * s.info.duration / 8000 * 1.005);
-    return c.bytes > s.size * WORTH ? null : c;
+    o.expected = (long) ((video + sound(s, o)) * s.info.duration / 8000 * 1.005);
+    return o.expected <= s.size * WORTH;
   }
 }

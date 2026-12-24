@@ -16,7 +16,7 @@
   <service android:name=".BurnService" android:exported="false" android:foregroundServiceType="dataSync|mediaProcessing"/>
   <activity android:name=".BurnActivity" android:exported="false"/>
   <service android:name=".CompressService" android:exported="false" android:foregroundServiceType="dataSync|mediaProcessing"/>
-  <activity android:name=".CompressActivity" android:exported="false" android:label="ضغط الفيديو" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"/>
+  <activity android:name=".CompressActivity" android:exported="false" android:launchMode="singleTop" android:label="ضغط الفيديوهات" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"/>
   <activity android:name=".PlayerActivity" android:exported="false" android:supportsPictureInPicture="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
   <provider android:name=".VaultProvider" android:authorities="com.mohammed.video.vault" android:exported="false" android:grantUriPermissions="true"/>
   <activity android:name=".VaultActivity" android:exported="false" android:launchMode="singleTop" android:label="المجلد الآمن" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
@@ -24,6 +24,6 @@
   <activity android:name=".ImportActivity" android:exported="true" android:label="المجلد الآمن · مشغّل محمد" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|fontScale">
    <intent-filter><action android:name="android.intent.action.SEND"/><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="video/*"/><data android:mimeType="image/*"/></intent-filter>
   </activity>
-  <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+  <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter><meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/></activity>
  </application>
 </manifest>

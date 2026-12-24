@@ -1,324 +1,140 @@
 package com.mohammed.video;
 
+import android.Manifest;
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.*;
 import android.media.ThumbnailUtils;
 import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
-import android.util.Size;
+import android.util.*;
 import android.view.*;
 import android.widget.*;
 import java.io.File;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.IntConsumer;
 
-/** Tests the video, offers the sizes it can shrink to, and shows the result beside the original. */
+/**
+ * The compression studio: choose videos, choose how, watch them shrink, then clear out the old
+ * ones. The private folder gets the same screen with only its own videos in it.
+ */
 public final class CompressActivity extends Activity {
   private static final int DELETE = 50, DELETE_OLD = 51;
+  private static final int[] SIDES = {0, 1440, 1080, 720, 480}, TARGETS = {10, 16, 25, 50, 100};
+  private static final int LINE = 0xff23272f;
+
+  private static final class Item {
+    Uri uri;
+    String name;
+    long size, duration, date;
+    int width, height;
+  }
+
   private final Handler main = new Handler(Looper.getMainLooper());
   private final ExecutorService io = Executors.newSingleThreadExecutor();
-  private Uri source;
-  private String name;
-  private boolean vault, destroyed, foreground, testing;
-  private Compressor compressor;
-  private Compressor.Plan plan;
-  private Compressor.Choice chosen;
-  private LinearLayout body;
-  private TextView details, stage, percent;
-  private ProgressBar bar;
-  private String showing = "";
+  private final ExecutorService pictures = Executors.newFixedThreadPool(2);
+  private final LruCache<String, Bitmap> cache =
+      new LruCache<String, Bitmap>(24 << 20) {
+        @Override
+        protected int sizeOf(String k, Bitmap b) {
+          return b.getAllocationByteCount();
+        }
+      };
+  private final ArrayList<Item> all = new ArrayList<>();
+  private final LinkedHashSet<Uri> picked = new LinkedHashSet<>();
+  private CompressOptions options;
+  private boolean vault, destroyed, foreground, direct;
+  private String page = "";
+  private int sort;
+  private FrameLayout screen;
+  private LinearLayout root;
+  private Sheet sheet;
 
-  static Intent open(Context c, Uri uri, String name, boolean vault) {
+  static Intent open(Context c, Collection<Uri> uris, boolean vault) {
     return new Intent(c, CompressActivity.class)
-        .setData(uri)
-        .putExtra("name", name)
+        .putParcelableArrayListExtra("uris", new ArrayList<>(uris))
         .putExtra("vault", vault);
+  }
+
+  /** The list of what is going on, or the chooser when nothing is. */
+  static Intent queue(Context c, boolean vault) {
+    return new Intent(c, CompressActivity.class).putExtra("vault", vault);
   }
 
   @Override
   protected void onCreate(Bundle state) {
     super.onCreate(state);
-    source = getIntent().getData();
-    name = getIntent().getStringExtra("name");
-    if (name == null) name = "الفيديو";
     vault = getIntent().getBooleanExtra("vault", false);
-    if (source == null || vault && !Vault.unlocked) {
+    if (vault && !Vault.unlocked) {
       finish();
       return;
     }
     if (vault) VaultActivity.hideFromRecents(this);
-    build();
-    if (Build.VERSION.SDK_INT >= 33 && !getPreferences(0).getBoolean("asked", false)) {
-      getPreferences(0).edit().putBoolean("asked", true).apply();
-      requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 30);
-    }
-    CompressService running = CompressService.active;
-    if (running != null && running.working(source)) showWorking();
-    else if (finished()) showDone();
-    else test();
-  }
-
-  // ---- Screen ----
-
-  private int dp(float n) {
-    return Ui.dp(this, n);
-  }
-
-  private void build() {
-    ScrollView scroll = new ScrollView(this);
-    scroll.setFillViewport(true);
-    scroll.setBackgroundColor(Ui.BG);
-    LinearLayout root = Ui.column(this);
+    options = CompressOptions.last(this);
+    screen = new FrameLayout(this);
+    screen.setBackgroundColor(Ui.BG);
+    root = Ui.column(this);
     root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-    root.setPadding(dp(18), dp(14), dp(18), dp(24));
-    scroll.addView(root);
-    Ui.insets(scroll);
-    setContentView(scroll);
-
-    LinearLayout head = Ui.row(this);
-    TextView title = Ui.text(this, "ضغط الفيديو", 28, Ui.TEXT);
-    Ui.bold(title);
-    head.addView(title, new LinearLayout.LayoutParams(0, dp(58), 1));
-    head.addView(Ui.button(this, "رجوع", this::finish));
-    root.addView(head);
-
-    FrameLayout frame = new FrameLayout(this);
-    frame.setBackground(Ui.shape(Ui.CARD, dp(20)));
-    frame.setClipToOutline(true);
-    ImageView image = new ImageView(this);
-    image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-    frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
-    LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, dp(178));
-    fp.topMargin = dp(10);
-    root.addView(frame, fp);
-    TextView label = Ui.text(this, name, 14, Ui.TEXT);
-    label.setSingleLine();
-    label.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-    label.setPadding(dp(2), dp(12), dp(2), 0);
-    root.addView(label);
-    details = Ui.text(this, " ", 13, Ui.MUTED);
-    details.setPadding(dp(2), dp(4), dp(2), dp(14));
-    root.addView(details);
-    body = Ui.column(this);
-    root.addView(body, new LinearLayout.LayoutParams(-1, -2));
-
-    Executors.newSingleThreadExecutor()
-        .execute(
-            () -> {
-              Bitmap thumb = null;
-              String text = null;
-              try {
-                Size size = new Size(960, 540);
-                thumb =
-                    "file".equals(source.getScheme())
-                        ? ThumbnailUtils.createVideoThumbnail(
-                            new File(source.getPath()), size, null)
-                        : getContentResolver().loadThumbnail(source, size, null);
-              } catch (Exception | OutOfMemoryError ignored) {
-              }
-              try {
-                Compressor.Source s = Compressor.probe(this, source);
-                text =
-                    Vault.size(s.size)
-                        + " · "
-                        + s.info.width
-                        + "×"
-                        + s.info.height
-                        + " · "
-                        + s.codec()
-                        + (s.hdr() ? " · HDR" : "")
-                        + " · "
-                        + Ui.time(s.info.duration);
-              } catch (Exception ignored) {
-              }
-              Bitmap b = thumb;
-              String line = text;
-              main.post(
-                  () -> {
-                    if (destroyed) return;
-                    if (b != null) Ui.fadeIn(image, b);
-                    if (line != null) details.setText(ltr(line));
-                  });
-            });
+    root.setPadding(dp(18), dp(12), dp(18), dp(12));
+    screen.addView(root, new FrameLayout.LayoutParams(-1, -1));
+    Ui.insets(root);
+    setContentView(screen);
+    begin();
   }
 
-  /** Swaps the lower half of the screen, its rows rising in one after another. */
-  private void swap(String what) {
-    showing = what;
-    body.removeAllViews();
-    stage = null;
-    percent = null;
-    bar = null;
-    main.post(
-        () -> {
-          for (int i = 0; i < body.getChildCount(); i++) Ui.enter(body.getChildAt(i), i);
-        });
-  }
-
-  private TextView line(String text, int size, int color) {
-    TextView v = Ui.text(this, text, size, color);
-    v.setPadding(dp(2), dp(4), dp(2), dp(8));
-    body.addView(v, new LinearLayout.LayoutParams(-1, -2));
-    return v;
-  }
-
-  private TextView primary(String label, Runnable run) {
-    TextView b = other(label, run);
-    b.setBackground(Ui.shape(Ui.ACCENT, dp(18)));
-    b.setTextColor(Color.WHITE);
-    b.setTextSize(16);
-    Ui.bold(b);
-    return b;
-  }
-
-  private TextView other(String label, Runnable run) {
-    TextView b = Ui.button(this, label, run);
-    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(54));
-    p.topMargin = dp(10);
-    body.addView(b, p);
-    return b;
-  }
-
-  private void progress(String title) {
-    percent = Ui.text(this, "", 44, Ui.TEXT);
-    Ui.bold(percent);
-    percent.setGravity(Gravity.CENTER);
-    body.addView(percent, new LinearLayout.LayoutParams(-1, -2));
-    bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-    bar.setMax(1000);
-    bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
-    bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff5b6573));
-    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(22));
-    p.topMargin = dp(6);
-    body.addView(bar, p);
-    stage = line(title, 15, Ui.TEXT);
-    stage.setGravity(Gravity.CENTER);
-  }
-
-  private void at(float part) {
-    if (bar == null) return;
-    bar.setProgress(Math.round(part * 1000), true);
-    percent.setText(Math.round(part * 100) + "٪");
-  }
-
-  // ---- Testing ----
-
-  private void test() {
-    if (testing) return;
-    CompressService other = CompressService.active;
-    if (other != null) {
-      swap("busy");
-      line("فيه فيديو ثاني قاعد ينضغط الحين. انتظر يخلص وارجع هنا.", 15, Ui.TEXT);
-      other("جرّب الحين", this::test);
+  @SuppressWarnings("deprecation")
+  private void begin() {
+    ArrayList<Uri> uris = getIntent().getParcelableArrayListExtra("uris");
+    picked.clear();
+    direct = uris != null && !uris.isEmpty();
+    if (!direct) {
+      if (CompressQueue.list(this, vault).isEmpty()) showPick();
+      else showQueue();
       return;
     }
-    testing = true;
-    swap("test");
-    progress("نجرّب الضغط على أصعب لقطات الفيديو…");
-    TextView why =
-        line("نقارن كل تجربة بالأصل عشان نلقى أصغر حجم بدون ما تلاحظ فرق.", 13, Ui.MUTED);
-    why.setGravity(Gravity.CENTER);
-    at(0);
-    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    Compressor c =
-        compressor = new Compressor(this, part -> main.post(() -> at(part)));
+    CompressQueue.Job known = uris.size() == 1 ? CompressQueue.find(this, uris.get(0)) : null;
+    if (known != null && (!known.over() || known.status == CompressQueue.DONE && !known.deleted)) {
+      showQueue();
+      return;
+    }
+    picked.addAll(uris);
+    showOptions();
     io.execute(
         () -> {
-          Compressor.Plan found = null;
-          String error = null;
-          try {
-            found = c.plan(source);
-          } catch (CancellationException e) {
-            return;
-          } catch (Exception | OutOfMemoryError e) {
-            android.util.Log.w(Compressor.TAG, "plan", e);
-            error = e.getMessage() == null ? "تعذّر فحص الفيديو" : e.getMessage();
+          ArrayList<Item> found = new ArrayList<>();
+          for (Uri u : uris) {
+            Item i = read(u);
+            if (i != null) found.add(i);
           }
-          Compressor.Plan p = found;
-          String message = error;
           main.post(
               () -> {
                 if (destroyed) return;
-                testing = false;
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (message != null) showProblem(message);
-                else {
-                  plan = p;
-                  showChoices();
+                all.clear();
+                all.addAll(found);
+                picked.clear();
+                for (Item i : found) picked.add(i.uri);
+                if (page.equals("options")) {
+                  if (found.isEmpty()) {
+                    toast("ما قدرنا نفتح الفيديو");
+                    finish();
+                  } else showOptions();
                 }
               });
         });
   }
 
-  private void showProblem(String message) {
-    swap("problem");
-    line(message, 16, Ui.TEXT);
-    line("الفيديو الأصلي محفوظ ما تغيّر فيه شي.", 13, Ui.MUTED);
-    primary("جرّب مرة ثانية", this::test);
+  // ---- Small helpers ----
+
+  private int dp(float n) {
+    return Ui.dp(this, n);
   }
 
-  private void showChoices() {
-    swap("choices");
-    if (plan.same == null && plan.smaller == null) {
-      TextView t = line("هذا الفيديو مضغوط أصلًا 👍", 20, Ui.TEXT);
-      Ui.bold(t);
-      line("لو ضغطناه مرة ثانية بتنقص جودته وما بيصغر حجمه كثير، فخلّه مثل ما هو.", 15, Ui.MUTED);
-      primary("تمام", this::finish);
-      return;
-    }
-    ArrayList<LinearLayout> cards = new ArrayList<>();
-    if (plan.same == null)
-      line("ما نقدر نصغّره كثير بنفس الجودة. هذا الخيار المتاح:", 14, Ui.MUTED);
-    else if (plan.close)
-      card(cards, "أقرب شي للأصل", "الفرق صعب تلاحظه", plan.same);
-    else card(cards, "نفس الجودة", "ما تلاحظ فرق عن الأصل", plan.same);
-    if (plan.smaller != null)
-      card(cards, "حجم أصغر", "فرق بسيط ممكن يبان لو دققت", plan.smaller);
-    select(cards, 0, plan.same != null ? plan.same : plan.smaller);
-    primary("اضغط الفيديو", this::begin);
-    TextView safe =
-        line("نفس الدقة والفريمات والصوت. الأصل يبقى لين تقرر أنت.", 13, Ui.MUTED);
-    safe.setGravity(Gravity.CENTER);
-    safe.setPadding(0, dp(12), 0, 0);
-  }
-
-  private void card(
-      ArrayList<LinearLayout> cards, String title, String note, Compressor.Choice c) {
-    LinearLayout card = Ui.row(this);
-    card.setPadding(dp(18), dp(14), dp(18), dp(14));
-    LinearLayout words = Ui.column(this);
-    TextView t = Ui.text(this, title, 18, Ui.TEXT);
-    Ui.bold(t);
-    words.addView(t);
-    words.addView(Ui.text(this, note, 13, Ui.MUTED));
-    card.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-    LinearLayout numbers = Ui.column(this);
-    TextView size = Ui.text(this, ltr("≈ " + Vault.size(c.bytes)), 18, Ui.TEXT);
-    Ui.bold(size);
-    numbers.addView(size);
-    numbers.addView(
-        Ui.text(this, "أصغر بـ " + saved(plan.source.size, c.bytes) + "٪", 13, Ui.ACCENT_SOFT));
-    card.addView(numbers);
-    int index = cards.size();
-    cards.add(card);
-    card.setFocusable(true);
-    card.setOnClickListener(v -> select(cards, index, c));
-    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-    p.topMargin = dp(10);
-    body.addView(card, p);
-  }
-
-  private void select(ArrayList<LinearLayout> cards, int index, Compressor.Choice c) {
-    chosen = c;
-    for (int i = 0; i < cards.size(); i++) {
-      android.graphics.drawable.GradientDrawable g =
-          Ui.shape(i == index ? 0xff14233d : Ui.CARD, dp(20));
-      g.setStroke(dp(2), i == index ? Ui.ACCENT : 0xff23272f);
-      cards.get(i).setBackground(g);
-      cards.get(i).setSelected(i == index);
-    }
+  private void toast(String s) {
+    Toast.makeText(this, s, Toast.LENGTH_LONG).show();
   }
 
   /** Keeps "430 MB" in that order inside Arabic text. */
@@ -331,248 +147,934 @@ public final class CompressActivity extends Activity {
   }
 
   private static int saved(long before, long after) {
-    return (int) Math.max(0, Math.round(100 - after * 100.0 / before));
+    return (int) Math.max(0, Math.round(100 - after * 100.0 / Math.max(1, before)));
   }
 
-  // ---- Working ----
+  private void turn(String to, String title, String under) {
+    page = to;
+    main.removeCallbacks(tick);
+    root.removeAllViews();
+    LinearLayout head = Ui.row(this);
+    LinearLayout words = Ui.column(this);
+    TextView t = Ui.text(this, title, 26, Ui.TEXT);
+    Ui.bold(t);
+    words.addView(t);
+    if (under != null) words.addView(Ui.text(this, under, 13, Ui.MUTED));
+    head.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+    head.addView(Ui.button(this, "رجوع", this::onBackPressed));
+    head.setPadding(0, dp(4), 0, dp(10));
+    root.addView(head, new LinearLayout.LayoutParams(-1, -2));
+    root.setAlpha(0);
+    root.setTranslationY(dp(14));
+    root.animate().alpha(1).translationY(0).setDuration(220);
+  }
 
-  private void begin() {
-    if (CompressService.active != null || BurnService.active != null) {
-      Toast.makeText(this, "انتظر يخلص الفيديو الثاني أول", Toast.LENGTH_SHORT).show();
+  private TextView primary(String label, Runnable run) {
+    TextView b = Ui.button(this, label, run);
+    b.setBackground(Ui.shape(Ui.ACCENT, dp(18)));
+    b.setTextColor(Color.WHITE);
+    b.setTextSize(16);
+    Ui.bold(b);
+    return b;
+  }
+
+  private LinearLayout.LayoutParams wide(int height, int top) {
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, height);
+    p.topMargin = dp(top);
+    return p;
+  }
+
+  private void paint(TextView chip, boolean on) {
+    chip.setBackground(Ui.shape(on ? Ui.ACCENT : LINE, dp(14)));
+    chip.setTextColor(on ? Color.WHITE : Ui.ACCENT_SOFT);
+    chip.setSelected(on);
+  }
+
+  private void picture(ImageView into, Uri uri) {
+    String key = uri.toString();
+    into.setTag(key);
+    Bitmap b = cache.get(key);
+    into.setImageBitmap(b);
+    into.setAlpha(1f);
+    if (b != null) return;
+    pictures.execute(
+        () -> {
+          // Scrolled past before its turn came.
+          if (destroyed || !key.equals(into.getTag())) return;
+          Bitmap made = null;
+          try {
+            Size size = new Size(320, 320);
+            made =
+                "file".equals(uri.getScheme())
+                    ? ThumbnailUtils.createVideoThumbnail(new File(uri.getPath()), size, null)
+                    : getContentResolver().loadThumbnail(uri, size, null);
+          } catch (Exception | OutOfMemoryError ignored) {
+          }
+          if (made == null) return;
+          cache.put(key, made);
+          Bitmap done = made;
+          main.post(
+              () -> {
+                if (!destroyed && key.equals(into.getTag())) Ui.fadeIn(into, done);
+              });
+        });
+  }
+
+  private ImageView thumb() {
+    ImageView v = new ImageView(this);
+    v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    v.setBackground(Ui.shape(Ui.CARD, dp(12)));
+    v.setClipToOutline(true);
+    return v;
+  }
+
+  // ---- Reading the library ----
+
+  private static final String[] COLUMNS = {
+    "_id", "_display_name", "_size", "duration", "date_added", "width", "height"
+  };
+
+  private Item read(Uri uri) {
+    if (vault) {
+      Vault.Entry e = Vault.find(this, uri.getLastPathSegment());
+      return e == null ? null : from(e);
+    }
+    try (Cursor c = getContentResolver().query(uri, COLUMNS, null, null, null)) {
+      return c != null && c.moveToFirst() ? from(c) : null;
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  private Item from(Vault.Entry e) {
+    Item i = new Item();
+    i.uri = Uri.fromFile(e.file);
+    i.name = e.name;
+    i.size = e.size;
+    i.duration = e.duration;
+    i.date = e.added;
+    try {
+      MediaInfo m = MediaInfo.read(this, i.uri, false);
+      i.width = m.width;
+      i.height = m.height;
+      i.duration = m.duration;
+    } catch (Exception ignored) {
+    }
+    return i;
+  }
+
+  private static Item from(Cursor c) {
+    Item i = new Item();
+    i.uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, c.getLong(0));
+    i.name = c.isNull(1) ? "فيديو" : c.getString(1);
+    i.size = c.getLong(2);
+    i.duration = c.getLong(3);
+    i.date = c.getLong(4) * 1000;
+    i.width = c.getInt(5);
+    i.height = c.getInt(6);
+    return i;
+  }
+
+  private boolean allowed() {
+    if (vault) return true;
+    if (Build.VERSION.SDK_INT >= 34
+        && checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            == PackageManager.PERMISSION_GRANTED) return true;
+    return checkSelfPermission(
+            Build.VERSION.SDK_INT >= 33
+                ? Manifest.permission.READ_MEDIA_VIDEO
+                : Manifest.permission.READ_EXTERNAL_STORAGE)
+        == PackageManager.PERMISSION_GRANTED;
+  }
+
+  private void scan(Runnable then) {
+    io.execute(
+        () -> {
+          ArrayList<Item> found = new ArrayList<>();
+          if (vault) {
+            for (Vault.Entry e : Vault.list(this)) if (e.video()) found.add(from(e));
+          } else
+            try (Cursor c =
+                getContentResolver()
+                    .query(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        COLUMNS,
+                        "is_pending = 0",
+                        null,
+                        null)) {
+              if (c != null) while (c.moveToNext()) found.add(from(c));
+            } catch (RuntimeException ignored) {
+            }
+          main.post(
+              () -> {
+                if (destroyed) return;
+                all.clear();
+                all.addAll(found);
+                HashSet<Uri> here = new HashSet<>();
+                for (Item i : found) here.add(i.uri);
+                picked.retainAll(here);
+                then.run();
+              });
+        });
+  }
+
+  // ---- 1. Choosing videos ----
+
+  private TextView total, next, everything;
+  private BaseAdapter tiles;
+
+  private static boolean ours(Item i) {
+    return i.name.contains("_compressed");
+  }
+
+  private void showPick() {
+    turn("pick", "ضغط الفيديوهات", "حدد اللي تبيه، والأكبر حجمًا فوق");
+    if (!allowed()) {
+      TextView t =
+          Ui.text(this, "اسمح للتطبيق بالوصول للفيديوهات من الشاشة الرئيسية أول.", 16, Ui.MUTED);
+      t.setPadding(0, dp(30), 0, 0);
+      root.addView(t);
       return;
     }
-    CompressService.state(this)
-        .edit()
-        .clear()
-        .putString("status", "working")
-        .putString("source", source.toString())
-        .commit();
-    startForegroundService(
-        new Intent(this, CompressService.class)
-            .setData(source)
-            .putExtra("name", name)
-            .putExtra("vault", vault)
-            .putExtra("mime", plan.mime)
-            .putExtra("bitrate", chosen.bitrate)
-            .putExtra("expected", chosen.bytes));
-    showWorking();
+    LinearLayout chips = Ui.row(this);
+    String[] sorts = {"الأكبر", "الأحدث", "الأطول"};
+    TextView[] views = new TextView[3];
+    for (int i = 0; i < 3; i++) {
+      int which = i;
+      views[i] =
+          Ui.button(
+              this,
+              sorts[i],
+              () -> {
+                sort = which;
+                for (int k = 0; k < 3; k++) paint(views[k], k == which);
+                arrange();
+              });
+      paint(views[i], i == sort);
+      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+      p.setMarginEnd(dp(6));
+      chips.addView(views[i], p);
+    }
+    everything = Ui.button(this, "حدد الكل", this::pickAll);
+    chips.addView(everything, new LinearLayout.LayoutParams(-2, dp(44)));
+    root.addView(chips);
+
+    GridView grid = new GridView(this);
+    grid.setNumColumns(3);
+    grid.setHorizontalSpacing(dp(8));
+    grid.setVerticalSpacing(dp(8));
+    grid.setPadding(0, dp(12), 0, dp(12));
+    grid.setClipToPadding(false);
+    grid.setSelector(android.R.color.transparent);
+    tiles = new Tiles();
+    grid.setAdapter(tiles);
+    grid.setOnItemClickListener(
+        (p, v, at, id) -> {
+          Item i = all.get(at);
+          if (!picked.remove(i.uri)) picked.add(i.uri);
+          count();
+        });
+    root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+
+    LinearLayout bar = Ui.row(this);
+    total = Ui.text(this, "", 15, Ui.TEXT);
+    bar.addView(total, new LinearLayout.LayoutParams(0, -2, 1));
+    next =
+        primary(
+            "التالي",
+            () -> {
+              if (picked.isEmpty()) toast("حدد فيديو واحد على الأقل");
+              else showOptions();
+            });
+    bar.addView(next, new LinearLayout.LayoutParams(dp(130), dp(52)));
+    root.addView(bar);
+    count();
+    scan(
+        () -> {
+          if (page.equals("pick")) arrange();
+        });
   }
 
-  private void showWorking() {
-    swap("working");
-    progress("جارٍ تجهيز الفيديو…");
-    TextView t = line("تقدر تطلع من التطبيق وتقفل الشاشة، والضغط يكمّل.", 13, Ui.MUTED);
-    t.setGravity(Gravity.CENTER);
-    other(
-        "إلغاء",
-        () -> {
-          if (CompressService.active != null)
-            startService(new Intent(this, CompressService.class).setAction("cancel"));
+  private void arrange() {
+    all.sort(
+        sort == 0
+            ? (a, b) -> Long.compare(b.size, a.size)
+            : sort == 1
+                ? (a, b) -> Long.compare(b.date, a.date)
+                : (a, b) -> Long.compare(b.duration, a.duration));
+    count();
+  }
+
+  /** Leaves out what this app already compressed. */
+  private void pickAll() {
+    int able = 0;
+    for (Item i : all) if (!ours(i)) able++;
+    boolean clear = picked.size() >= able && able > 0;
+    picked.clear();
+    if (!clear) for (Item i : all) if (!ours(i)) picked.add(i.uri);
+    count();
+  }
+
+  private void count() {
+    long bytes = 0;
+    for (Item i : chosen()) bytes += i.size;
+    total.setText(
+        picked.isEmpty() ? "ما حددت شي" : "محدد " + picked.size() + " · " + size(bytes));
+    next.setAlpha(picked.isEmpty() ? .45f : 1);
+    everything.setText(picked.isEmpty() ? "حدد الكل" : "شيل التحديد");
+    if (!picked.isEmpty())
+      everything.setOnClickListener(
+          v -> {
+            picked.clear();
+            count();
+          });
+    else everything.setOnClickListener(v -> pickAll());
+    tiles.notifyDataSetChanged();
+  }
+
+  private ArrayList<Item> chosen() {
+    ArrayList<Item> out = new ArrayList<>();
+    for (Item i : all) if (picked.contains(i.uri)) out.add(i);
+    return out;
+  }
+
+  private final class Tiles extends BaseAdapter {
+    @Override
+    public int getCount() {
+      return all.size();
+    }
+
+    @Override
+    public Object getItem(int p) {
+      return all.get(p);
+    }
+
+    @Override
+    public long getItemId(int p) {
+      return p;
+    }
+
+    @Override
+    public View getView(int p, View old, ViewGroup parent) {
+      FrameLayout tile = (FrameLayout) old;
+      if (tile == null) {
+        tile = new FrameLayout(CompressActivity.this);
+        int side = (getResources().getDisplayMetrics().widthPixels - dp(52)) / 3;
+        tile.setLayoutParams(new AbsListView.LayoutParams(-1, side));
+        tile.setBackground(Ui.shape(Ui.CARD, dp(14)));
+        tile.setClipToOutline(true);
+        ImageView image = new ImageView(CompressActivity.this);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        tile.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        TextView label = Ui.text(CompressActivity.this, "", 12, Color.WHITE);
+        label.setGravity(Gravity.CENTER);
+        label.setBackgroundColor(0xb0000000);
+        label.setPadding(0, dp(3), 0, dp(3));
+        tile.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        TextView check = Ui.text(CompressActivity.this, "✓", 30, Color.WHITE);
+        check.setGravity(Gravity.CENTER);
+        check.setBackgroundColor(0x993d8bff);
+        tile.addView(check, new FrameLayout.LayoutParams(-1, -1));
+        Ui.pressEffect(tile);
+      }
+      Item i = all.get(p);
+      picture((ImageView) tile.getChildAt(0), i.uri);
+      ((TextView) tile.getChildAt(1))
+          .setText(
+              ltr(Vault.size(i.size) + " · " + Ui.time(i.duration)) + (ours(i) ? "\nمضغوط" : ""));
+      boolean on = picked.contains(i.uri);
+      tile.getChildAt(2).setVisibility(on ? View.VISIBLE : View.GONE);
+      tile.setContentDescription(i.name + (on ? "، محدد" : ""));
+      return tile;
+    }
+  }
+
+  // ---- 2. Choosing how ----
+
+  private TextView expected;
+  private LinearLayout targets;
+
+  private void showOptions() {
+    ArrayList<Item> list = chosen();
+    long bytes = 0;
+    for (Item i : list) bytes += i.size;
+    turn(
+        "options",
+        "خيارات الضغط",
+        list.isEmpty()
+            ? "جارٍ القراءة…"
+            : list.size() == 1
+                ? ltr(list.get(0).name)
+                : list.size() + " فيديو · " + size(bytes));
+    ScrollView scroll = new ScrollView(this);
+    scroll.setVerticalScrollBarEnabled(false);
+    LinearLayout body = Ui.column(this);
+    scroll.addView(body);
+    root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+    if (!list.isEmpty()) {
+      LinearLayout strip = Ui.row(this);
+      for (int i = 0; i < Math.min(5, list.size()); i++) {
+        ImageView v = thumb();
+        picture(v, list.get(i).uri);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(58), dp(58));
+        p.setMarginEnd(dp(8));
+        strip.addView(v, p);
+      }
+      if (list.size() > 5) strip.addView(Ui.text(this, "+" + (list.size() - 5), 16, Ui.MUTED));
+      body.addView(strip, wide(-2, 2));
+    }
+
+    group(
+        body,
+        "الجودة",
+        new String[] {"نفس الجودة", "متوازن", "أصغر", "حجم محدد"},
+        options.quality,
+        i -> {
+          options.quality = i;
+          targets.setVisibility(i == CompressOptions.TARGET ? View.VISIBLE : View.GONE);
         });
-    since = SystemClock.elapsedRealtime();
-    main.removeCallbacks(tick);
+    targets = Ui.column(this);
+    String[] names = new String[TARGETS.length];
+    for (int i = 0; i < names.length; i++) names[i] = ltr(TARGETS[i] + " MB");
+    group(
+        targets,
+        "أقصى حجم لكل فيديو",
+        names,
+        at(TARGETS, options.targetMb),
+        i -> options.targetMb = TARGETS[i]);
+    body.addView(targets);
+    targets.setVisibility(options.quality == CompressOptions.TARGET ? View.VISIBLE : View.GONE);
+    group(
+        body,
+        "السرعة",
+        new String[] {"سريع", "أدق (أبطأ شوي)"},
+        options.fast ? 0 : 1,
+        i -> options.fast = i == 0);
+    group(
+        body,
+        "الدقة",
+        new String[] {"الأصلية", "1440", "1080", "720", "480"},
+        at(SIDES, options.shortSide),
+        i -> options.shortSide = SIDES[i]);
+    group(
+        body,
+        "الفريمات",
+        new String[] {"الأصلية", "30 كحد أقصى"},
+        options.fps == 0 ? 0 : 1,
+        i -> options.fps = i == 0 ? 0 : 30);
+    group(
+        body,
+        "الصوت",
+        new String[] {"مثل الأصل", "أخف", "بدون صوت"},
+        options.audio,
+        i -> options.audio = i);
+    group(
+        body,
+        "الصيغة",
+        new String[] {"H.265 (أصغر)", "H.264 (لكل الأجهزة)"},
+        options.h264 ? 1 : 0,
+        i -> options.h264 = i == 1);
+    group(
+        body,
+        "بعد ما يخلص",
+        new String[] {"خلّ القديم", "احذف القديم"},
+        options.replace ? 1 : 0,
+        i -> options.replace = i == 1);
+    TextView safe =
+        Ui.text(
+            this,
+            "الحذف يصير بعد ما نفحص النسخة الجديدة، والجوال يسألك مرة وحدة للكل.",
+            13,
+            Ui.MUTED);
+    safe.setPadding(dp(2), dp(6), dp(2), dp(16));
+    body.addView(safe);
+
+    LinearLayout bar = Ui.row(this);
+    bar.setPadding(0, dp(10), 0, 0);
+    expected = Ui.text(this, "", 14, Ui.TEXT);
+    bar.addView(expected, new LinearLayout.LayoutParams(0, -2, 1));
+    bar.addView(primary("ابدأ الضغط", this::start), new LinearLayout.LayoutParams(dp(150), dp(54)));
+    root.addView(bar);
+    guess();
+  }
+
+  private static int at(int[] values, int wanted) {
+    for (int i = 0; i < values.length; i++) if (values[i] == wanted) return i;
+    return 0;
+  }
+
+  private void group(
+      LinearLayout into, String title, String[] names, int now, IntConsumer pick) {
+    TextView t = Ui.text(this, title, 14, Ui.MUTED);
+    t.setPadding(dp(2), dp(14), dp(2), dp(6));
+    into.addView(t);
+    LinearLayout line = Ui.row(this);
+    TextView[] chips = new TextView[names.length];
+    for (int i = 0; i < names.length; i++) {
+      int which = i;
+      chips[i] =
+          Ui.button(
+              this,
+              names[i],
+              () -> {
+                for (int k = 0; k < chips.length; k++) paint(chips[k], k == which);
+                pick.accept(which);
+                guess();
+              });
+      chips[i].setTextSize(13);
+      chips[i].setPadding(dp(3), 0, dp(3), 0);
+      paint(chips[i], i == now);
+      LinearLayout.LayoutParams p =
+          new LinearLayout.LayoutParams(0, dp(46), 2 + names[i].length() / 5f);
+      if (i > 0) p.setMarginStart(dp(6));
+      line.addView(chips[i], p);
+    }
+    into.addView(line, new LinearLayout.LayoutParams(-1, -2));
+  }
+
+  /** Only a rough number until the first pieces have been tried. */
+  private void guess() {
+    if (expected == null) return;
+    long before = 0, after = 0;
+    for (Item i : chosen()) {
+      before += i.size;
+      long g = Compressor.guess(this, i.size, i.duration, i.width, i.height, options);
+      after += g <= 0 ? i.size : g;
+    }
+    expected.setText(
+        before == 0 ? "" : "تقدير مبدئي\n" + size(before) + " ← " + ltr("≈ " + Vault.size(after)));
+  }
+
+  private void start() {
+    ArrayList<Item> list = chosen();
+    if (list.isEmpty()) return;
+    if (BurnService.active != null) {
+      toast("انتظر يخلص حرق الترجمة أول");
+      return;
+    }
+    if (Build.VERSION.SDK_INT >= 33 && !getPreferences(0).getBoolean("asked", false)) {
+      getPreferences(0).edit().putBoolean("asked", true).apply();
+      requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 30);
+    }
+    options.remember(this);
+    ArrayList<CompressQueue.Job> jobs = new ArrayList<>();
+    for (Item i : list) {
+      CompressQueue.Job j = new CompressQueue.Job();
+      j.uri = i.uri;
+      j.name = i.name;
+      j.size = i.size;
+      j.duration = i.duration;
+      j.width = i.width;
+      j.height = i.height;
+      j.vault = vault;
+      j.options = CompressOptions.from(options.json());
+      jobs.add(j);
+    }
+    CompressQueue.add(this, jobs, vault);
+    asked = false;
+    CompressService.start(this);
+    showQueue();
+  }
+
+  // ---- 3. Watching, and clearing up ----
+
+  private ArrayList<CompressQueue.Job> jobs = new ArrayList<>();
+  private TextView headline, subline;
+  private ProgressBar bar;
+  private LinearLayout buttons;
+  private BaseAdapter rows;
+  private String shape = "";
+
+  /** So the system's delete question is asked once per run, not every time the screen returns. */
+  private boolean asked;
+
+  private void showQueue() {
+    turn("queue", "ضغط الفيديوهات", null);
+    LinearLayout card = Ui.column(this);
+    card.setBackground(Ui.shape(Ui.CARD, dp(20)));
+    card.setPadding(dp(18), dp(14), dp(18), dp(14));
+    headline = Ui.text(this, "", 24, Ui.TEXT);
+    Ui.bold(headline);
+    card.addView(headline);
+    subline = Ui.text(this, "", 14, Ui.MUTED);
+    subline.setPadding(0, dp(2), 0, dp(6));
+    card.addView(subline);
+    bar = bar(1000);
+    card.addView(bar, new LinearLayout.LayoutParams(-1, dp(16)));
+    root.addView(card, wide(-2, 0));
+    ListView list = new ListView(this);
+    list.setDivider(null);
+    list.setSelector(android.R.color.transparent);
+    list.setPadding(0, dp(8), 0, dp(8));
+    list.setClipToPadding(false);
+    rows = new Rows();
+    list.setAdapter(rows);
+    list.setOnItemClickListener((p, v, at, id) -> tapped(jobs.get(at)));
+    root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+    buttons = Ui.column(this);
+    root.addView(buttons);
+    shape = "";
+    jobs = CompressQueue.list(this, vault);
+    if (!over()) asked = false;
     main.post(tick);
   }
 
-  private long since;
+  private ProgressBar bar(int max) {
+    ProgressBar b = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    b.setMax(max);
+    b.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+    b.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff5b6573));
+    return b;
+  }
+
+  private boolean over() {
+    for (CompressQueue.Job j : jobs) if (!j.over()) return false;
+    return true;
+  }
 
   private final Runnable tick =
       new Runnable() {
         @Override
         public void run() {
-          if (!foreground || !showing.equals("working")) return;
-          CompressService s = CompressService.active;
-          if (s != null) {
-            if (stage != null && !s.stage().isEmpty()) {
-              stage.setText(s.stage());
-              if (s.progress() >= 0) at(s.progress() / 100f);
-            }
-          } else {
-            SharedPreferences p = CompressService.state(CompressActivity.this);
-            String status = p.getString("status", "");
-            if (status.equals("done")) {
-              showDone();
-              return;
-            }
-            if (status.equals("cancelled")) {
-              if (plan != null) showChoices();
-              else test();
-              return;
-            }
-            if (status.equals("error")) {
-              showProblem(p.getString("error", "ما اكتمل الضغط"));
-              return;
-            }
-            // The service takes a moment to start; after that, silence means it was stopped.
-            if (SystemClock.elapsedRealtime() - since > 5000) {
-              showProblem("توقف الضغط قبل ما يكتمل");
-              return;
-            }
-          }
-          main.postDelayed(this, 250);
+          if (!foreground || !page.equals("queue")) return;
+          refresh();
+          if (!over()) main.postDelayed(this, 500);
         }
       };
 
-  // ---- Result ----
+  /** Finished, checked, and the original still there. */
+  private ArrayList<CompressQueue.Job> replaceable() {
+    ArrayList<CompressQueue.Job> out = new ArrayList<>();
+    for (CompressQueue.Job j : jobs)
+      if (j.status == CompressQueue.DONE && !j.deleted) out.add(j);
+    return out;
+  }
 
-  /** The copy made earlier from this very video, if it is still there. */
-  private boolean finished() {
-    SharedPreferences p = CompressService.state(this);
-    if (!source.toString().equals(p.getString("source", ""))
-        || !"done".equals(p.getString("status", ""))
-        || p.getBoolean("deleted", false)) return false;
-    try (ParcelFileDescriptor fd =
-        getContentResolver().openFileDescriptor(Uri.parse(p.getString("output", "")), "r")) {
-      return fd != null && fd.getStatSize() == p.getLong("after", -1);
-    } catch (Exception e) {
-      return false;
+  private void refresh() {
+    jobs = CompressQueue.list(this, vault);
+    int done = 0, left = 0, broken = 0, finished = 0;
+    long before = 0, after = 0;
+    for (CompressQueue.Job j : jobs) {
+      if (j.over()) finished++;
+      if (j.status == CompressQueue.DONE) {
+        done++;
+        before += j.size;
+        after += j.after;
+      } else if (j.status == CompressQueue.SKIPPED) left++;
+      else if (j.over()) broken++;
+    }
+    boolean over = over();
+    if (over) {
+      headline.setText(done > 0 ? "وفّرت " + size(before - after) : "خلصنا");
+      subline.setText(
+          (done > 0
+                  ? "انضغط " + done + " · " + size(before) + " ← " + size(after)
+                  : "ما انضغط شي")
+              + (left > 0 ? " · " + left + " ما يحتاج" : "")
+              + (broken > 0 ? " · " + broken + " ما اكتمل" : ""));
+    } else {
+      CompressService s = CompressService.active;
+      headline.setText(Math.round(CompressQueue.progress(jobs) * 100) + "٪");
+      subline.setText(
+          "خلص " + finished + " من " + jobs.size() + (s == null ? "" : s.remaining()));
+    }
+    bar.setProgress(Math.round(CompressQueue.progress(jobs) * 1000), !over);
+    bar.setVisibility(over ? View.GONE : View.VISIBLE);
+    int old = replaceable().size();
+    String now = over + " " + old + " " + broken;
+    if (!now.equals(shape)) {
+      shape = now;
+      actions(over, old, broken);
+    }
+    rows.notifyDataSetChanged();
+    if (over && !asked && foreground) {
+      ArrayList<CompressQueue.Job> wanted = replaceable();
+      wanted.removeIf(j -> !j.options.replace);
+      if (!wanted.isEmpty()) {
+        asked = true;
+        clear(wanted);
+      }
     }
   }
 
-  private void showDone() {
-    SharedPreferences p = CompressService.state(this);
-    long before = p.getLong("before", 1), after = p.getLong("after", 1);
-    boolean deleted = p.getBoolean("deleted", false);
-    swap("done");
-    TextView t = line("وفّرت " + size(before - after), 26, Ui.TEXT);
-    Ui.bold(t);
-    amount("الأصل", before, before, 0xff5b6573);
-    amount("المضغوط", after, before, Ui.ACCENT);
-    line(
-        "تطابق الصورة مع الأصل "
-            + String.format(Locale.US, "%.1f", p.getFloat("alike", 0) * 100)
-            + "٪ حسب فحصنا"
-            + (vault ? "\nالنسخة محفوظة داخل المجلد الآمن" : ""),
-        13,
-        Ui.MUTED);
-    primary("شغّل المضغوط وقارن", () -> play(p.getString("output", ""), p.getString("outputName", "")));
-    if (deleted) {
-      line("انحذف الأصل، وبقيت النسخة المضغوطة.", 14, Ui.ACCENT_SOFT);
+  private void actions(boolean over, int old, int broken) {
+    buttons.removeAllViews();
+    if (!over) {
+      TextView t =
+          Ui.text(this, "تقدر تطلع من التطبيق وتقفل الشاشة، والضغط يكمّل.", 13, Ui.MUTED);
+      t.setGravity(Gravity.CENTER);
+      buttons.addView(t, wide(-2, 4));
+      buttons.addView(
+          Ui.button(this, "إلغاء الكل", () -> CompressService.cancel(this, null, vault)),
+          wide(dp(52), 8));
       return;
     }
-    other("شغّل الأصل", () -> play(source.toString(), name));
-    other("احذف الأصل وخلّ المضغوط", this::confirmDelete);
-    other("اضغطه من جديد", this::test);
+    if (old > 0)
+      buttons.addView(
+          primary(
+              old == 1 ? "احذف القديم" : "احذف القديمة (" + old + ")",
+              () -> clear(replaceable())),
+          wide(dp(54), 6));
+    if (broken > 0)
+      buttons.addView(Ui.button(this, "كمّل الباقي (" + broken + ")", this::again), wide(dp(50), 8));
+    buttons.addView(
+        Ui.button(
+            this,
+            "اضغط فيديوهات ثانية",
+            () -> {
+              direct = false;
+              picked.clear();
+              showPick();
+            }),
+        wide(dp(50), 8));
   }
 
-  private void amount(String label, long bytes, long most, int color) {
-    LinearLayout row = Ui.row(this);
-    row.addView(Ui.text(this, label, 14, Ui.TEXT), new LinearLayout.LayoutParams(dp(72), -2));
-    LinearLayout track = Ui.row(this);
-    View fill = new View(this);
-    fill.setBackground(Ui.shape(color, dp(7)));
-    float part = Math.max(.03f, Math.min(1, bytes / (float) most));
-    track.addView(fill, new LinearLayout.LayoutParams(0, dp(14), part));
-    track.addView(new View(this), new LinearLayout.LayoutParams(0, dp(14), 1 - part));
-    row.addView(track, new LinearLayout.LayoutParams(0, -2, 1));
-    TextView size = Ui.text(this, size(bytes), 14, Ui.TEXT);
-    size.setGravity(Gravity.END);
-    row.addView(size, new LinearLayout.LayoutParams(dp(78), -2));
-    row.setPadding(dp(2), dp(7), dp(2), dp(7));
-    body.addView(row, new LinearLayout.LayoutParams(-1, -2));
+  private void again() {
+    for (CompressQueue.Job j : jobs)
+      if (j.status == CompressQueue.FAILED || j.status == CompressQueue.CANCELLED) {
+        j.cancel = new java.util.concurrent.atomic.AtomicBoolean();
+        j.progress = 0;
+        j.text = "";
+        j.status = CompressQueue.WAITING;
+      }
+    CompressQueue.save(this);
+    asked = false;
+    CompressService.start(this);
+    main.removeCallbacks(tick);
+    main.post(tick);
   }
 
-  private void play(String uri, String title) {
+  private void tapped(CompressQueue.Job j) {
+    if (j.status == CompressQueue.WAITING || j.status == CompressQueue.RUNNING) {
+      sheet = new Sheet(this, j.name, () -> sheet = null);
+      sheet.row("close", "ألغِ هذا الفيديو", null, () -> CompressService.cancel(this, j, vault));
+      sheet.show(screen);
+      return;
+    }
+    if (j.status != CompressQueue.DONE) {
+      if (!j.deleted) play(j.uri, j.name);
+      return;
+    }
+    sheet = new Sheet(this, j.name, () -> sheet = null);
+    sheet.row("play", "شغّل المضغوط", size(j.after), () -> play(Uri.parse(j.output), j.outputName));
+    if (!j.deleted) {
+      sheet.row("play", "شغّل الأصل", size(j.size), () -> play(j.uri, j.name));
+      sheet.row("compress", "احذف الأصل", null, () -> clear(Collections.singletonList(j)));
+    }
+    sheet.note("تطابق الصورة مع الأصل " + String.format(Locale.US, "%.1f", j.alike * 100) + "٪ حسب فحصنا");
+    sheet.show(screen);
+  }
+
+  private void play(Uri uri, String name) {
     startActivity(
         new Intent(this, PlayerActivity.class)
-            .setData(Uri.parse(uri))
-            .putExtra("name", title)
+            .setData(uri)
+            .putExtra("name", name)
             .putExtra("vault", vault));
   }
 
-  private void confirmDelete() {
-    if (!finished()) {
-      Toast.makeText(this, "ما لقينا النسخة المضغوطة، فما نحذف الأصل", Toast.LENGTH_LONG).show();
-      return;
+  private final class Rows extends BaseAdapter {
+    @Override
+    public int getCount() {
+      return jobs.size();
     }
-    if (vault) {
-      new AlertDialog.Builder(this)
-          .setTitle("تحذف الأصل؟")
-          .setMessage("ما فيه سلة محذوفات للمجلد الآمن، فما تقدر ترجّعه. النسخة المضغوطة تبقى.")
-          .setPositiveButton("احذف الأصل", (d, w) -> checkThenDelete())
-          .setNegativeButton("إلغاء", null)
-          .show();
-    } else checkThenDelete();
+
+    @Override
+    public Object getItem(int p) {
+      return jobs.get(p);
+    }
+
+    @Override
+    public long getItemId(int p) {
+      return p;
+    }
+
+    @Override
+    public View getView(int p, View old, ViewGroup parent) {
+      LinearLayout row = (LinearLayout) old;
+      if (row == null) {
+        row = Ui.row(CompressActivity.this);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setPadding(0, dp(7), 0, dp(7));
+        row.addView(thumb(), new LinearLayout.LayoutParams(dp(62), dp(62)));
+        LinearLayout words = Ui.column(CompressActivity.this);
+        words.setPadding(dp(12), 0, dp(8), 0);
+        TextView name = Ui.text(CompressActivity.this, "", 14, Ui.TEXT);
+        name.setSingleLine();
+        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        words.addView(name, new LinearLayout.LayoutParams(-1, -2));
+        TextView text = Ui.text(CompressActivity.this, "", 13, Ui.MUTED);
+        words.addView(text, new LinearLayout.LayoutParams(-1, -2));
+        words.addView(bar(1000), new LinearLayout.LayoutParams(-1, dp(12)));
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView end = Ui.text(CompressActivity.this, "", 15, Ui.ACCENT_SOFT);
+        Ui.bold(end);
+        row.addView(end);
+      }
+      CompressQueue.Job j = jobs.get(p);
+      ImageView image = (ImageView) row.getChildAt(0);
+      Uri from = j.deleted && j.output != null ? Uri.parse(j.output) : j.uri;
+      if (!from.toString().equals(image.getTag())) picture(image, from);
+      LinearLayout words = (LinearLayout) row.getChildAt(1);
+      ((TextView) words.getChildAt(0)).setText(ltr(j.name));
+      TextView text = (TextView) words.getChildAt(1);
+      ProgressBar at = (ProgressBar) words.getChildAt(2);
+      at.setVisibility(j.status == CompressQueue.RUNNING ? View.VISIBLE : View.GONE);
+      at.setProgress(Math.round(j.progress * 1000));
+      TextView end = (TextView) row.getChildAt(2);
+      switch (j.status) {
+        case CompressQueue.WAITING -> {
+          text.setText("ينتظر دوره · " + size(j.size));
+          end.setText("");
+        }
+        case CompressQueue.RUNNING -> {
+          text.setText(j.text);
+          end.setText(Math.round(j.progress * 100) + "٪");
+        }
+        case CompressQueue.DONE -> {
+          text.setText(size(j.size) + " ← " + size(j.after) + (j.deleted ? " · انحذف القديم" : ""));
+          end.setText(ltr("-" + saved(j.size, j.after) + "%"));
+        }
+        default -> {
+          text.setText(j.text);
+          end.setText("");
+        }
+      }
+      return row;
+    }
   }
 
-  /** Reads the copy once more, decoding pictures from it, before the original can go. */
-  private void checkThenDelete() {
-    String output = CompressService.state(this).getString("output", "");
+  // ---- Deleting the originals ----
+
+  private List<CompressQueue.Job> clearing = new ArrayList<>();
+
+  /** Each copy is opened and decoded once more before its original can go. */
+  private void clear(List<CompressQueue.Job> wanted) {
     io.execute(
         () -> {
-          boolean good;
-          try {
-            MediaInfo.verify(
-                MediaInfo.read(this, source, false),
-                MediaInfo.read(this, Uri.parse(output), true));
-            good = true;
-          } catch (Exception e) {
-            good = false;
+          ArrayList<CompressQueue.Job> good = new ArrayList<>();
+          for (CompressQueue.Job j : wanted) {
+            Uri copy = Uri.parse(j.output);
+            try (ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(copy, "r")) {
+              if (fd == null || fd.getStatSize() != j.after) continue;
+              MediaInfo made = MediaInfo.read(this, copy, true);
+              long gap = Math.abs(made.duration - j.duration);
+              if (gap <= Math.max(250, Math.min(1000, j.duration / 500))) good.add(j);
+            } catch (Exception e) {
+              Log.w(Compressor.TAG, "copy not usable", e);
+            }
           }
-          boolean ok = good;
           main.post(
               () -> {
-                if (destroyed || !foreground) return;
-                if (ok) delete();
-                else
-                  Toast.makeText(
-                          this, "ما قدرنا نتأكد من النسخة، فما حذفنا الأصل", Toast.LENGTH_LONG)
-                      .show();
+                if (destroyed) return;
+                if (!foreground) {
+                  // Ask when the screen is next in front of someone.
+                  asked = false;
+                  return;
+                }
+                if (good.size() < wanted.size())
+                  toast("خلّينا " + (wanted.size() - good.size()) + " فيديو لأن نسخته ما انفتحت");
+                if (!good.isEmpty()) ask(good);
               });
         });
   }
 
-  private void delete() {
-    try {
-      if (vault) {
-        Vault.Entry e = Vault.find(this, source.getLastPathSegment());
-        if (e != null && Vault.delete(this, e)) deleted();
-      } else if (Build.VERSION.SDK_INT >= 30)
+  private void ask(List<CompressQueue.Job> good) {
+    clearing = good;
+    if (vault) {
+      new AlertDialog.Builder(this)
+          .setTitle(good.size() == 1 ? "تحذف القديم؟" : "تحذف " + good.size() + " فيديو قديم؟")
+          .setMessage("ما فيه سلة محذوفات للمجلد الآمن، فما تقدر ترجّعها. النسخ المضغوطة تبقى.")
+          .setPositiveButton(
+              "احذف القديم",
+              (d, w) -> {
+                for (CompressQueue.Job j : good) {
+                  Vault.Entry e = Vault.find(this, j.uri.getLastPathSegment());
+                  if (e == null || Vault.delete(this, e)) j.deleted = true;
+                }
+                cleared();
+              })
+          .setNegativeButton("إلغاء", (d, w) -> keep())
+          .show();
+    } else if (Build.VERSION.SDK_INT >= 30) {
+      ArrayList<Uri> uris = new ArrayList<>();
+      for (CompressQueue.Job j : good) uris.add(j.uri);
+      try {
         startIntentSenderForResult(
-            MediaStore.createDeleteRequest(getContentResolver(), Collections.singletonList(source))
-                .getIntentSender(),
+            MediaStore.createDeleteRequest(getContentResolver(), uris).getIntentSender(),
             DELETE,
             null,
             0,
             0,
             0);
-      else {
-        getContentResolver().delete(source, null, null);
-        deleted();
+      } catch (Exception e) {
+        Log.w(Compressor.TAG, "delete", e);
+        toast("تعذّر الحذف، والقديم باقي مكانه");
       }
-    } catch (RecoverableSecurityException e) {
-      try {
-        startIntentSenderForResult(
-            e.getUserAction().getActionIntent().getIntentSender(), DELETE_OLD, null, 0, 0, 0);
-      } catch (IntentSender.SendIntentException ignored) {
-      }
-    } catch (Exception e) {
-      Toast.makeText(this, "تعذّر حذف الأصل، وهو باقي مكانه", Toast.LENGTH_LONG).show();
-    }
+    } else deleteOneByOne();
   }
 
-  private void deleted() {
-    CompressService.state(this).edit().putBoolean("deleted", true).commit();
-    showDone();
+  /** Android 10 asks about each video by itself. */
+  private void deleteOneByOne() {
+    for (CompressQueue.Job j : clearing) {
+      if (j.deleted) continue;
+      try {
+        getContentResolver().delete(j.uri, null, null);
+        j.deleted = true;
+      } catch (RecoverableSecurityException e) {
+        try {
+          startIntentSenderForResult(
+              e.getUserAction().getActionIntent().getIntentSender(), DELETE_OLD, null, 0, 0, 0);
+        } catch (IntentSender.SendIntentException ignored) {
+        }
+        break;
+      } catch (RuntimeException e) {
+        break;
+      }
+    }
+    cleared();
+  }
+
+  /** They said no, so do not ask again by ourselves; the button stays. */
+  private void keep() {
+    for (CompressQueue.Job j : clearing) j.options.replace = false;
+    CompressQueue.save(this);
+  }
+
+  private void cleared() {
+    CompressQueue.save(this);
+    if (page.equals("queue")) refresh();
   }
 
   @Override
   protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
-    if (result != RESULT_OK) return;
-    if (request == DELETE) deleted();
-    else if (request == DELETE_OLD) delete();
+    if (result != RESULT_OK) {
+      keep();
+      return;
+    }
+    if (request == DELETE) {
+      for (CompressQueue.Job j : clearing) j.deleted = true;
+      cleared();
+    } else if (request == DELETE_OLD) deleteOneByOne();
   }
 
   // ---- Life ----
 
   @Override
+  public void onBackPressed() {
+    if (sheet != null) sheet.dismiss();
+    else if (page.equals("options") && !direct) showPick();
+    else super.onBackPressed();
+  }
+
+  @Override
   protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
-    if (intent.getData() != null && !intent.getData().equals(source)) {
-      setIntent(intent);
-      recreate();
-    }
+    setIntent(intent);
+    if (page.isEmpty() || vault != intent.getBooleanExtra("vault", false)) recreate();
+    else begin();
   }
 
   @Override
@@ -598,9 +1100,9 @@ public final class CompressActivity extends Activity {
   @Override
   protected void onDestroy() {
     destroyed = true;
-    if (compressor != null) compressor.cancel();
     main.removeCallbacksAndMessages(null);
     io.shutdown();
+    pictures.shutdownNow();
     super.onDestroy();
   }
 }

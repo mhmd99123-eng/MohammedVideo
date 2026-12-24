@@ -21,8 +21,11 @@ final class Quality {
   /** Looks the same as the original. Measured against VMAF: 94–97 on most footage. */
   static final double SAME = 20.5;
 
-  /** Slightly softer if you compare the two side by side. */
-  static final double SMALLER = 18;
+  /** Hard to tell apart unless the two are put side by side. */
+  static final double BALANCED = 19;
+
+  /** Slightly softer if you look for it; still about 98 on VMAF's phone scale. */
+  static final double SMALLER = 17.5;
 
   private Quality() {}
 
