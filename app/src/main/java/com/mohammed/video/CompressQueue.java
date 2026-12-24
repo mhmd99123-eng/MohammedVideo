@@ -166,6 +166,29 @@ final class CompressQueue {
     save(c);
   }
 
+  /**
+   * Forgets finished videos whose original has gone some other way: deleted in the gallery, or
+   * moved into the private folder, whose names must not linger out here.
+   */
+  static void prune(Context c, boolean vault) {
+    HashSet<Job> gone = new HashSet<>();
+    for (Job j : list(c, vault)) {
+      if (!j.over() || j.deleted) continue;
+      try (android.os.ParcelFileDescriptor fd =
+          c.getContentResolver().openFileDescriptor(j.uri, "r")) {
+        if (fd == null) gone.add(j);
+      } catch (java.io.FileNotFoundException e) {
+        gone.add(j);
+      } catch (Exception ignored) {
+      }
+    }
+    if (gone.isEmpty()) return;
+    synchronized (CompressQueue.class) {
+      jobs.removeAll(gone);
+      save(c);
+    }
+  }
+
   static synchronized boolean working(Context c, boolean vault) {
     for (Job j : list(c, vault)) if (!j.over()) return true;
     return false;
